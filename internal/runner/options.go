@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const usageLine = "Usage: myroutine [-n|--dry-run] [-y|--yes] [--json|--jsonl] [--timeout N] [--no-lock] [--force-cadence] [ls | last | done <id>... | night-done <id>... | view [--no-open] | <slug: brew,omz>]"
+const usageLine = "Usage: myroutine [-n|--dry-run] [-y|--yes] [--json|--jsonl] [--timeout N] [--no-lock] [--force-cadence] [ls | last | done <id>... | decide <id> keep|slower|stop | night-done <id>... | view [--no-open] | <slug: brew,omz>]"
 
 // Options はコマンドライン引数の解釈結果。
 type Options struct {

@@ -74,6 +74,7 @@ zsh 版との違い:
 - 既定の出力がレンダラの形になります。成功したステップの出力は畳まれ、全文は日次ログに残ります。dry-run（`-n`）ではステップの出力（`[dry-run] <コマンド>`）をそのまま表示します
 - `myroutine last` は既定で直近の実行をレンダラの形で描きます。保存済みの JSONL は `myroutine --jsonl last` で取り出せます
 - `myroutine done <id> [<id>...]` は要対応を片付けた印を付けます（下記「要対応の履歴」）。渡した id が 1 つでも未対応でなければ（存在しない・すでに閉じている）、何も記録せず終了コード 1 で終わります
+- `myroutine decide <id> keep|slower|stop` は、未対応が続いた要対応に「続ける／頻度を下げる／やめる」の答えを記録します（下記「要対応の履歴」、[ADR 0009](docs/adr/0009-ask-after-ignored-actions.md)）。未対応の日数が、間隔の無いステップで 5 日、`step_cadence` のあるステップで 7 日を超えると、要対応の本文の下にこのコマンドが付きます。keep は今までどおり表示し、答えた日から同じ日数が過ぎたらもう一度聞きます。slower は答えた日と同じ曜日にだけ表示します。stop は表示しません。slower・stop で外した件は情報欄に件数と id を出します。id が未対応でなければ何も記録せず終了コード 1 で終わります
 - `myroutine view [--no-open]` は要対応の履歴（`actions.jsonl`）を `$MYROUTINE_LOG_DIR/view.html` の 1 枚の HTML にして、既定ではブラウザで開きます（darwin は `open`、linux は `xdg-open`。開けなければパスを出して終了コード 1）。`--no-open` ならパスを出すだけです。未対応は初出が古い順、対応済み・解消済みは直近 30 日分だけを折りたたみの中に出します。各コマンドにコピーボタンが付きます。外部の CSS / JS は読みません
 - 宣言の検証が増えました。未知の `step_*` 変数、bool（`step_critical` / `step_parallel` / `step_interactive` / `step_abort_on_fail` / `step_destructive`）に `true` / `false` 以外、`step_timeout` に 0 以上の整数以外を書くとエラーになります
 - 逐次ステップは、runner が端末の前景にいるときだけ端末を受け取ります（ステップ内の `confirm` が読めるように）。終わり方にかかわらず端末は runner に戻ります
@@ -293,11 +294,13 @@ skip・失敗・タイムアウトしたステップの要対応は「今回出�
 {"ev":"seen","at":"2026-11-10T09:00:00+09:00","id":"brew.outdated","slug":"brew","step_name":"Homebrew","text":"..."}
 {"ev":"cleared","at":"...","id":"brew.outdated"}
 {"ev":"done","at":"...","id":"brew.outdated"}
+{"ev":"decided","at":"...","id":"brew.outdated","decision":"slower"}
 ```
 
 - `seen`: 実行で要対応が出たとき、要対応ごとに 1 行
 - `cleared`: そのステップを今回評価できた（成功した）のに、未対応だった id を出さなかったとき。実行間隔で skip・失敗・タイムアウト・未実行のステップの未対応は閉じません
 - `done`: `myroutine done <id>` を打ったとき
+- `decided`: `myroutine decide <id> <答え>` を打ったとき。要対応の開閉には関わらず、id ごとに最後の答えが表示に効きます（閉じて再び開いても引き継ぎます）
 
 読むときは id ごとに畳みます。`seen` で開き、`cleared` / `done` で閉じ、閉じたあとにまた `seen` が来たら新しい 1 件です。
 
