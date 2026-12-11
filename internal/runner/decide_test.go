@@ -48,7 +48,12 @@ func actItem(step int, id string) eventlog.ActionItem {
 }
 
 func asked(a eventlog.ActionItem) bool {
-	return strings.Contains(a.Text, "myroutine decide "+a.ID+" keep|slower|stop")
+	for _, d := range []string{"keep", "slower", "stop"} {
+		if !strings.Contains(a.Text, "→ $ myroutine decide "+a.ID+" "+d+"\n") && !strings.HasSuffix(a.Text, "→ $ myroutine decide "+a.ID+" "+d) {
+			return false
+		}
+	}
+	return !strings.Contains(a.Text, "|")
 }
 
 func TestReviewActionsAskThreshold(t *testing.T) {
@@ -89,10 +94,12 @@ func TestReviewActionsDecisions(t *testing.T) {
 		// keep は答えた日から数え直す。表示する日数は未対応になってからの日数
 		seen("net.keep-recent", 10), decided("net.keep-recent", "keep", 2),
 		seen("net.keep-old", 10), decided("net.keep-old", "keep", 5),
+		// 間隔のあるステップは答えた曜日に動かないことがあるので、slower でも間引かない
+		seen("mon.slow", 20), decided("mon.slow", "slower", 3),
 	)
 	got, hidden := r.reviewActions([]eventlog.ActionItem{
 		actItem(1, "net.stop"), actItem(1, "net.slow-day"), actItem(1, "net.slow-off"),
-		actItem(1, "net.keep-recent"), actItem(1, "net.keep-old"),
+		actItem(1, "net.keep-recent"), actItem(1, "net.keep-old"), actItem(2, "mon.slow"),
 	})
 	byID := map[string]eventlog.ActionItem{}
 	for _, a := range got {
@@ -106,6 +113,9 @@ func TestReviewActionsDecisions(t *testing.T) {
 	}
 	if a, ok := byID["net.slow-day"]; !ok || asked(a) {
 		t.Errorf("slower の表示日: ok=%v asked=%v", ok, asked(a))
+	}
+	if a, ok := byID["mon.slow"]; !ok || asked(a) {
+		t.Errorf("間隔のあるステップの slower: ok=%v asked=%v", ok, asked(a))
 	}
 	if asked(byID["net.keep-recent"]) {
 		t.Error("keep から 2 日で聞き直している")

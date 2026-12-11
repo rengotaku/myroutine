@@ -43,10 +43,25 @@ func (r *Runner) daysBetween(from, to time.Time) int {
 	return int(d + 0.5) // 夏時間の 23 / 25 時間を 1 日に丸める
 }
 
-// askLines は、見送りが続いた要対応の本文の下に足す 2 行。
+// askLines は、見送りが続いた要対応の本文の下に足す行。答えごとにコマンドを 1 行ずつ出す
+// （「keep|slower|stop」を 1 行にすると、貼ったときにパイプとして keep が記録される）。
 func askLines(id string, days int) string {
-	return fmt.Sprintf("\n      %d 日対応されていません。続ける（keep）・頻度を下げる（slower）・やめる（stop）を決める", days) +
-		"\n      → $ myroutine decide " + id + " keep|slower|stop"
+	s := fmt.Sprintf("\n      %d 日対応されていません。続ける（keep）・頻度を下げる（slower）・やめる（stop）を決める", days)
+	for _, d := range []string{ledger.DecisionKeep, ledger.DecisionSlower, ledger.DecisionStop} {
+		s += "\n      → $ myroutine decide " + id + " " + d
+	}
+	return s
+}
+
+// slowerApplies は slower で曜日による間引きを効かせるかどうか。毎日動くステップだけに効かせる。
+// 曜日や間隔の決まったステップは、答えた曜日に動かないことがあり、間引くと二度と表示されない。
+func (r *Runner) slowerApplies(slug string) bool {
+	for _, s := range r.steps {
+		if s.Slug == slug {
+			return (s.Cadence == "" || s.Cadence == "daily") && s.Weekday == 0
+		}
+	}
+	return false
 }
 
 // reviewActions は、要対応を表示する前に、見送りの日数と人の答え（decided）を当てる。
@@ -87,7 +102,7 @@ func (r *Runner) reviewActions(items []eventlog.ActionItem) ([]eventlog.ActionIt
 				}
 				continue
 			case ledger.DecisionSlower:
-				if now.In(d.At.Location()).Weekday() != d.At.Weekday() {
+				if r.slowerApplies(slugOfID(a.ID)) && now.In(d.At.Location()).Weekday() != d.At.Weekday() {
 					hidden = append(hidden, a.ID+"（slower）")
 					if hiddenStep == 0 {
 						hiddenStep = a.Step
