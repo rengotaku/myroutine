@@ -103,6 +103,7 @@ func TestValidateMeta(t *testing.T) {
 		"M\tstep_name\tscalar\tA\nM\tstep_parallel\tscalar\ttrue\nM\tstep_destructive\tscalar\ttrue\nD\n":   "step_parallel と step_destructive は併用できません",
 		"M\tstep_name\tscalar\tA\nM\tstep_parallel\tscalar\ttrue\nM\tstep_abort_on_fail\tscalar\ttrue\nD\n": "step_parallel と step_abort_on_fail は併用できません",
 		"M\tstep_name\tscalar\tA\nM\tstep_parallel\tscalar\ttrue\nM\tstep_interactive\tscalar\ttrue\nD\n":   "step_parallel と step_interactive は併用できません",
+		"M\tstep_name\tscalar\tA\nM\tstep_recheck\tscalar\ttrue\nM\tstep_destructive\tscalar\ttrue\nD\n":    "step_recheck と step_destructive は併用できません",
 		"M\tstep_name\tscalar\tA\nM\tstep_disabled\tscalar\tFALSE\nD\n":                                     "step_disabled には無効化の理由を書いてください",
 		"M\tstep_name\tscalar\tA\nM\tstep_cadence_weekday\tscalar\tfunday\nD\n":                             "step_cadence_weekday に使えるのは mon..sun / 1..7 だけです: funday (brew.sh)",
 		"M\tstep_name\tscalar\tA\nM\tstep_requires\tassoc\nD\n":                                             "step_requires に連想配列は使えません",

@@ -255,6 +255,10 @@ func validateMeta(n int, slug, file string, vars map[string]metaVar, d *diag) (*
 		return fail("ERROR: step_parallel と step_destructive は併用できません: "+file,
 			"       破壊的ステップの確認は stdin を読むため、並列では混線します")
 	}
+	if s.Recheck && s.Destructive {
+		return fail("ERROR: step_recheck と step_destructive は併用できません: "+file,
+			"       step_recheck は未対応の間、間隔外にも実行します。--yes では確認も通るため、破壊的な処理が予定外の日に動きます")
+	}
 	if s.Parallel && s.Abort {
 		return fail("ERROR: step_parallel と step_abort_on_fail は併用できません: "+file,
 			"       後続が既に走っている状況では「続行するか」を尋ねる意味がありません")

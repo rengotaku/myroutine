@@ -30,6 +30,7 @@ description: 月次の棚卸しのような決まった作業が劣化と同じ�
   それで `cleared` が付く
 - step_recheck で間隔外に実行した日は、前回成功日（`last-run/<slug>`）を書かない。書くと次回の発火日がずれる
 - 履歴が読めないときは step_recheck を効かせず、間隔どおりに戻す
+- `step_recheck` と `step_destructive` の併用は宣言の時点でエラーにする（`--yes` では確認も通り、破壊的な処理が予定外の日に動くため）
 
 ## 捨てた案
 

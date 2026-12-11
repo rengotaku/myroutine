@@ -2583,6 +2583,12 @@ assert_contains "$out" "解消 1 件: review.pending" "recheck: 証拠が出た�
 out=$(MYROUTINE_NOW_EPOCH=$SAT mr)
 assert_not_contains "$out" "実施済み" "recheck: 未対応が無ければ間隔どおり skip する"
 assert_not_contains "$out" "解消" "recheck: recheck の無いステップは間隔外に実行されず、解消もされない"
+
+newenv
+mkstep 10-bad.sh 'step_name="値の無い --cmd"
+step_run() { add_action a "本文" --cmd --duty; emit_summary "x" }'
+out=$(mr)
+assert_contains "$out" "--cmd の後ろにコマンドがありません" "duty: --cmd の値の位置の --duty をコマンドにしない"
 fi
 
 # ─────────────────────────────────────────────────────────────────
