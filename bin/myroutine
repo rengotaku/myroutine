@@ -1223,6 +1223,12 @@ _mr_run_sequence() {
   local overall=0 i=1 j=0 n="" m=""
   local -a group=()
   while (( i <= ${#seq} )); do
+    # シグナルで中断された後は、実行中のステップが落ちて wait が返っても
+    # 後続ステップを始めない（シグナルの trap が届くより先に次のループへ
+    # 進む競合がある）。印は _mr_on_signal が子孫を落とす前に作る。
+    if [[ -e $_MR_TMPDIR/aborted || ! -d $_MR_TMPDIR ]]; then
+      return 130
+    fi
     n=${seq[$i]}
     if [[ -n ${_mr_step_disabled[$n]} ]]; then
       _mr_handle_disabled "$n"
@@ -1904,6 +1910,9 @@ _MR_TMPDIR=$(mktemp -d -t myroutine-XXXXXX) || {
 # 後続ステップが走り続ける（別プロセスの同時起動も許してしまう）。
 # 実行中のステップを落としたうえで、128 + シグナル番号で終了する。
 _mr_on_signal() {
+  # 子孫を落とす前に印を残す。ステップが落ちた瞬間に、バックグラウンドの
+  # 実行系列（トラップを受け取る前のサブシェル）が次のステップへ進むのを防ぐ。
+  : > "$_MR_TMPDIR/aborted" 2>/dev/null
   _mr_kill_descendants $$
   _mr_cleanup
   exit $1
