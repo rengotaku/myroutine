@@ -13,7 +13,7 @@ import (
 var (
 	slugRe      = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 	legacyRe    = regexp.MustCompile(`^[0-9]+-(.+)$`)
-	reservedSet = map[string]bool{"ls": true, "last": true, "done": true, "view": true}
+	reservedSet = map[string]bool{"ls": true, "last": true, "done": true, "decide": true, "view": true}
 )
 
 // readOrder は $MYROUTINE_STEPS_DIR/order を読み、slug の並びを返す。1 行 1 slug で、

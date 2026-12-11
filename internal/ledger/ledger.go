@@ -20,7 +20,22 @@ const (
 	EvSeen    = "seen"
 	EvCleared = "cleared"
 	EvDone    = "done"
+	// EvDecided は、人が `myroutine decide` で答えた「続ける／頻度を下げる／やめる」。
+	// 要対応の開閉には関わらない（畳むときは読み飛ばし、Decisions が拾う）。
+	EvDecided = "decided"
 )
+
+// 見送りが続いた要対応への答え。
+const (
+	DecisionKeep   = "keep"   // 続ける。答えた日から同じ日数が過ぎたらもう一度聞く
+	DecisionSlower = "slower" // 頻度を下げる。答えた日と同じ曜日にだけ表示する
+	DecisionStop   = "stop"   // やめる。表示しない（記録は続ける）
+)
+
+// ValidDecision は decide に渡せる答えかどうか。
+func ValidDecision(s string) bool {
+	return s == DecisionKeep || s == DecisionSlower || s == DecisionStop
+}
 
 // Status は畳んだあとの要対応の状態。
 type Status string
@@ -39,6 +54,7 @@ type Event struct {
 	Slug     string `json:"slug,omitempty"`
 	StepName string `json:"step_name,omitempty"`
 	Text     string `json:"text,omitempty"`
+	Decision string `json:"decision,omitempty"` // decided のときだけ
 }
 
 // Entry は id ごとに畳んだ 1 件。同じ id が閉じたあとにまた出たら別の Entry になる。
@@ -130,6 +146,8 @@ func Load(path string) (entries []Entry, skipped int, err error) {
 				FirstAt: at, LastAt: at, Seen: 1, Status: StatusOpen,
 			})
 			openIdx[e.ID] = len(entries) - 1
+		case EvDecided:
+			continue // 開閉には関わらない
 		case EvCleared, EvDone:
 			i, ok := openIdx[e.ID]
 			if !ok {
@@ -149,6 +167,44 @@ func Load(path string) (entries []Entry, skipped int, err error) {
 		return entries, skipped, fmt.Errorf("%s を読めません: %w", path, err)
 	}
 	return entries, skipped, nil
+}
+
+// Decision は id ごとの最新の答え。
+type Decision struct {
+	Decision string
+	At       time.Time
+}
+
+// Decisions は decided イベントを id ごとに畳み、最後の答えを返す。答えは要対応が
+// 閉じて再び開いても引き継ぐ（同じ id は同じ種類の催促なので、やめたものは
+// やめたままにする）。ファイルが無いのは 0 件として正常。壊れた行は飛ばす。
+func Decisions(path string) (map[string]Decision, error) {
+	out := map[string]Decision{}
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return out, nil
+		}
+		return out, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		var e Event
+		if json.Unmarshal(sc.Bytes(), &e) != nil || e.Ev != EvDecided || e.ID == "" || !ValidDecision(e.Decision) {
+			continue
+		}
+		at, perr := time.Parse(time.RFC3339, e.At)
+		if perr != nil {
+			continue
+		}
+		out[e.ID] = Decision{Decision: e.Decision, At: at}
+	}
+	if err := sc.Err(); err != nil {
+		return out, fmt.Errorf("%s を読めません: %w", path, err)
+	}
+	return out, nil
 }
 
 // Open は未対応（open）の Entry だけを返す。

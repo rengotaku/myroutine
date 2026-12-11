@@ -135,6 +135,11 @@ slug にドットを許さないのは、`<slug>.<id>` から slug を一意に�
 強調表示が意味を失う（要対応ボックス全体がオオカミ少年化する）。逆に劣化を
 `add_todo` に載せると、放置されていることが誰にも見えなくなる。
 
+要対応は、`actions.jsonl` で開いてから一定日数（間隔の無いステップは 5 日、`step_cadence` の
+あるステップは 7 日）を超えると、本文の下に `myroutine decide <id> keep|slower|stop` が付く。
+答えは id ごとに表示を変える（slower は週 1 回だけ表示、stop は表示しない）。外した件は
+情報欄に件数で出し、履歴には今までどおり残す（[ADR 0009](adr/0009-ask-after-ignored-actions.md)）。
+
 ### `lock.d/`
 
 ディレクトリの作成がアトミックであることを排他に使う。中の `pid` ファイルで
@@ -151,6 +156,7 @@ slug にドットを許さないのは、`<slug>.<id>` から slug を一意に�
 | `--jsonl` の項目を増やす | `_mr_jsonl_emit_start` / `_mr_jsonl_emit_step`、受け側は `internal/eventlog` と `internal/format` |
 | 滞留の強調しきい値 | `MYROUTINE_STREAK_WARN` |
 | 未対応の間だけ間隔外に実行する判定 | `internal/runner/sequence.go` の間隔ゲート（`Recheck` / `openSlugs` / `rechecked`）、未対応の読み込みは `loadOpenSlugs` |
+| 見送りを聞くまでの日数・decide の答えの効き方 | `internal/runner/decide.go`（`askAfterDays*` / `reviewActions`）、記録は `internal/ledger` の `decided` |
 | 連続日数の数え方 | `_mr_analyze_history` / `_mr_history_days` |
 | ステップに渡すプリミティブを増やす | 「ステップに公開するプリミティブ」節に関数を足す |
 | ステップを並列で走らせる | 対象ステップに `step_parallel=true`。同時実行数は `MYROUTINE_PARALLEL_MAX` |

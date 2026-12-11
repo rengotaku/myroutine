@@ -152,6 +152,9 @@ func (r *Runner) main() int {
 	if sub == "done" {
 		return r.runDone(r.opt.Args[1:])
 	}
+	if sub == "decide" {
+		return r.runDecide(r.opt.Args[1:])
+	}
 
 	if err := r.setupExec(); err != nil {
 		r.diag.line(err.Error())
