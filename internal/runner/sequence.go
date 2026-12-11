@@ -501,6 +501,12 @@ func (r *Runner) summaryEvent() *eventlog.SummaryEvent {
 	for _, i := range r.infos {
 		sum.Infos = append(sum.Infos, eventlog.InfoItem{Step: i.step, ID: i.id, Text: i.text})
 	}
+	// 見送りが続いた要対応に decide の行を足し、答えで止めた要対応を表示から外す（ADR 0009）
+	actions, hidden := r.reviewActions(sum.Actions)
+	sum.Actions = actions
+	if hidden != nil {
+		sum.Infos = append(sum.Infos, *hidden)
+	}
 	for _, s := range r.steps {
 		if s.Disabled != "" {
 			sum.Disabled = append(sum.Disabled, eventlog.DisabledItem{N: s.N, Name: s.Name, Slug: s.Slug, Reason: s.Disabled})
