@@ -1147,6 +1147,8 @@ _mr_run_parallel_group() {
   local -a pending=("${due[@]}") running=()
   while (( ${#pending} + ${#running} > 0 )); do
     while (( ${#running} < max && ${#pending} > 0 )); do
+      # 中断後は空いた枠に次のステップを入れない（逐次と同じ印を見る）
+      [[ -e $_MR_TMPDIR/aborted || ! -d $_MR_TMPDIR ]] && { pending=(); break }
       n=${pending[1]}
       pending=(${pending[2,-1]})
       # 実行に入る瞬間に流す。start は親（このシェル）から出す（背景のサブシェルは
