@@ -120,13 +120,14 @@ slug にドットを許さないのは、`<slug>.<id>` から slug を一意に�
 **dry-run・部分実行・中断した実行は記録しない。** 記録すると「今日は出なかった」と
 誤って解消扱いになり、連続日数が壊れる。部分実行では解消・NEW の判定自体を行わない。
 
-### サマリの 3 枠
+### サマリの枠
 
 要対応・ルーティン・情報を分けているのは、混ぜると読む理由が違うものが同じ列に並ぶため。
 
 | 枠 | 入口 | 意味 | 履歴 |
 |---|---|---|---|
 | ⚠ 要対応 | `add_action` | 本来は無いはずのものが出ている＝劣化 | 記録する（連続日数・NEW・解消） |
+| ⚠ 未実施の決まった作業 | `add_action --duty` | 決まった作業（棚卸しなど）がまだ済んでいない | 要対応と同じ（ADR 0010） |
 | 📋 きょう回すもの | `add_todo` | 毎日そこにある定常のやること | 記録しない |
 | ℹ 情報 | `add_info` | 自動で済ませた事後報告 | 記録しない |
 
@@ -154,6 +155,7 @@ slug にドットを許さないのは、`<slug>.<id>` から slug を一意に�
 | JSON の項目を増やす | `_mr_summary_json` |
 | `--jsonl` の項目を増やす | `_mr_jsonl_emit_start` / `_mr_jsonl_emit_step`、受け側は `internal/eventlog` と `internal/format` |
 | 滞留の強調しきい値 | `MYROUTINE_STREAK_WARN` |
+| 未対応の間だけ間隔外に実行する判定 | `internal/runner/sequence.go` の間隔ゲート（`Recheck` / `openSlugs` / `rechecked`）、未対応の読み込みは `loadOpenSlugs` |
 | 見送りを聞くまでの日数・decide の答えの効き方 | `internal/runner/decide.go`（`askAfterDays*` / `reviewActions`）、記録は `internal/ledger` の `decided` |
 | 連続日数の数え方 | `_mr_analyze_history` / `_mr_history_days` |
 | ステップに渡すプリミティブを増やす | 「ステップに公開するプリミティブ」節に関数を足す |

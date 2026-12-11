@@ -338,7 +338,24 @@ func (s *State) Summary(sum eventlog.SummaryEvent) []render.Block {
 		{Kind: render.KindRule},
 	}})
 
-	blocks = append(blocks, actionBlock(sum.Actions))
+	// 決まった作業（add_action --duty）は劣化と見出しを分ける（ADR 0010）
+	var degraded, duties []eventlog.ActionItem
+	for _, a := range sum.Actions {
+		if a.Duty {
+			duties = append(duties, a)
+		} else {
+			degraded = append(degraded, a)
+		}
+	}
+	if len(degraded) > 0 || len(duties) == 0 {
+		blocks = append(blocks, actionBlock(degraded, "要対応"))
+	}
+	if len(duties) > 0 {
+		if len(degraded) > 0 {
+			blocks = append(blocks, render.Block{Lines: []render.Line{{Kind: render.KindBlank}}})
+		}
+		blocks = append(blocks, actionBlock(duties, "未実施の決まった作業"))
+	}
 
 	if todos := listBlock(iconSkip, "きょう回すもの", len(sum.Todos), toItems(sum.Todos)); len(todos.Lines) > 0 {
 		blocks = append(blocks, render.Block{Lines: []render.Line{{Kind: render.KindBlank}}})
@@ -413,14 +430,14 @@ func toInfoItems(ts []eventlog.InfoItem) []item {
 	return out
 }
 
-func actionBlock(actions []eventlog.ActionItem) render.Block {
+func actionBlock(actions []eventlog.ActionItem, label string) render.Block {
 	if len(actions) == 0 {
 		return render.Block{Lines: []render.Line{
 			{Kind: render.KindText, Indent: 2, Text: fmt.Sprintf("%s 要対応なし", iconOK), IconLen: iconRuneLen, IconStyle: styleForIcon(iconOK)},
 		}}
 	}
 	lines := []render.Line{
-		{Kind: render.KindText, Indent: 2, Text: fmt.Sprintf("%s 要対応 %d 件", iconFail, len(actions)), IconLen: iconRuneLen, IconStyle: styleForIcon(iconFail)},
+		{Kind: render.KindText, Indent: 2, Text: fmt.Sprintf("%s %s %d 件", iconFail, label, len(actions)), IconLen: iconRuneLen, IconStyle: styleForIcon(iconFail)},
 	}
 	for i, a := range actions {
 		first := render.FirstLine(a.Text)

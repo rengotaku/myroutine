@@ -68,6 +68,11 @@ type Runner struct {
 
 	evaluated []string
 	streak    map[string]int
+	duty      map[string]bool // add_action --duty で出た要対応の id
+	// openSlugs は実行前の時点で未対応の要対応を持つステップ（step_recheck の判定用）
+	openSlugs map[string]bool
+	// rechecked は step_recheck で間隔外に実行したステップ。前回成功日を書かない
+	rechecked map[string]bool
 	newIDs    map[string]bool
 	resolved  []string
 
@@ -103,17 +108,19 @@ func Main(args []string) int {
 	}
 
 	r := &Runner{
-		opt:     opt,
-		cfg:     cfg,
-		procs:   newRunning(),
-		results: map[int]*result{},
-		summary: map[int]string{},
-		cadence: map[int]cadenceView{},
-		tails:   map[int][]string{},
-		streak:  map[string]int{},
-		newIDs:  map[string]bool{},
-		posOf:   map[int]int{},
-		runT0:   time.Now(),
+		opt:       opt,
+		cfg:       cfg,
+		procs:     newRunning(),
+		results:   map[int]*result{},
+		summary:   map[int]string{},
+		cadence:   map[int]cadenceView{},
+		tails:     map[int][]string{},
+		streak:    map[string]int{},
+		duty:      map[string]bool{},
+		rechecked: map[string]bool{},
+		newIDs:    map[string]bool{},
+		posOf:     map[int]int{},
+		runT0:     time.Now(),
 	}
 	r.stdout = &errWriter{w: os.Stdout}
 	r.displayErr = newDisplayQueue(os.Stderr)
@@ -186,6 +193,7 @@ func (r *Runner) main() int {
 		r.diag.line(err.Error())
 		return 1
 	}
+	r.loadOpenSlugs()
 	code := r.runSequence(seq)
 	// 中断で finish を通らなかった実行も、集まった分の要対応の履歴は残す。
 	if r.interrupted() && !r.opt.DryRun && !r.ledgerWritten {

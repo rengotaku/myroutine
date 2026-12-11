@@ -24,6 +24,8 @@ type Step struct {
 	Destructive bool
 	Parallel    bool
 	Interactive bool
+	// Recheck は step_recheck。未対応の要対応がある間、間隔に関係なく毎回実行する（ADR 0010）
+	Recheck bool
 
 	Cadence string
 	Weekday int // 0 = 指定なし、1..7 = 月..日
@@ -49,11 +51,11 @@ type metaVar struct {
 // （step_critcal=true と綴りを間違えたとき、黙って critical でなくなるのを防ぐ）。
 var knownVars = []string{
 	"step_name", "step_critical", "step_abort_on_fail", "step_destructive",
-	"step_parallel", "step_interactive", "step_requires", "step_requires_path",
+	"step_parallel", "step_interactive", "step_recheck", "step_requires", "step_requires_path",
 	"step_timeout", "step_cadence", "step_cadence_weekday", "step_disabled",
 }
 
-var boolVars = []string{"step_critical", "step_parallel", "step_interactive", "step_abort_on_fail", "step_destructive"}
+var boolVars = []string{"step_critical", "step_parallel", "step_interactive", "step_abort_on_fail", "step_destructive", "step_recheck"}
 
 var weekdayNames = map[string]int{"mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6, "sun": 7}
 var weekdayByNum = []string{"", "mon", "tue", "wed", "thu", "fri", "sat", "sun"}
@@ -209,7 +211,7 @@ func validateMeta(n int, slug, file string, vars map[string]metaVar, d *diag) (*
 	}
 
 	bools := map[string]*bool{
-		"step_critical": &s.Critical, "step_parallel": &s.Parallel, "step_interactive": &s.Interactive,
+		"step_critical": &s.Critical, "step_parallel": &s.Parallel, "step_interactive": &s.Interactive, "step_recheck": &s.Recheck,
 		"step_abort_on_fail": &s.Abort, "step_destructive": &s.Destructive,
 	}
 	for _, name := range boolVars {
@@ -252,6 +254,10 @@ func validateMeta(n int, slug, file string, vars map[string]metaVar, d *diag) (*
 	if s.Parallel && s.Destructive {
 		return fail("ERROR: step_parallel と step_destructive は併用できません: "+file,
 			"       破壊的ステップの確認は stdin を読むため、並列では混線します")
+	}
+	if s.Recheck && s.Destructive {
+		return fail("ERROR: step_recheck と step_destructive は併用できません: "+file,
+			"       step_recheck は未対応の間、間隔外にも実行します。--yes では確認も通るため、破壊的な処理が予定外の日に動きます")
 	}
 	if s.Parallel && s.Abort {
 		return fail("ERROR: step_parallel と step_abort_on_fail は併用できません: "+file,
