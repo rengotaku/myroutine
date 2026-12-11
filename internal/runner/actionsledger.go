@@ -116,3 +116,21 @@ func (r *Runner) runDone(ids []string) int {
 	}
 	return 0
 }
+
+// loadOpenSlugs は実行前の時点で未対応の要対応を持つステップを集める（step_recheck 用）。
+// 履歴が読めなければ空のまま（間隔どおりに戻るだけで、黙って毎回実行し続けることはない）。
+func (r *Runner) loadOpenSlugs() {
+	r.openSlugs = map[string]bool{}
+	entries, err := r.loadLedger()
+	if err != nil {
+		r.diag.warn("要対応の履歴を読めないため、step_recheck を効かせません: " + err.Error())
+		return
+	}
+	for _, e := range ledger.Open(entries) {
+		slug := e.Slug
+		if slug == "" {
+			slug = slugOfID(e.ID)
+		}
+		r.openSlugs[slug] = true
+	}
+}

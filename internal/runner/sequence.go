@@ -149,7 +149,13 @@ func (r *Runner) gate(s *Step) gateResult {
 	}
 	// 実行間隔は全体実行のときだけ見る（指定実行は明示指定なので判定しない）
 	if r.fullRun {
-		if due, why := r.cadenceDue(s); !due {
+		due, why := r.cadenceDue(s)
+		if !due && s.Recheck && r.openSlugs[s.Slug] {
+			// 未対応がある間は、対応したか（証拠が出たか）を確かめるために毎回実行する
+			due = true
+			r.rechecked[s.Slug] = true
+		}
+		if !due {
 			// 途中には出さない。末尾の「今日は対象外」一覧に名前と次回の日付つきで出る
 			r.cadence[s.N] = r.cadenceSkipView(s)
 			r.record(s, "skip", 0, 0, "cadence: "+why, "")
@@ -248,6 +254,9 @@ func (r *Runner) confirm(msg string) bool {
 func (r *Runner) finalize(s *Step, res execResult) bool {
 	cr := drainChan(r.chanPath(s.N))
 	r.actions = append(r.actions, cr.actions...)
+	for _, id := range cr.duties {
+		r.duty[id] = true
+	}
 	r.checkActionCommands(s, cr.actions)
 	r.todos = append(r.todos, cr.todos...)
 	r.infos = append(r.infos, cr.infos...)
@@ -351,7 +360,8 @@ func (r *Runner) record(s *Step, status string, rc int, ms int64, note, ended st
 	if status == "ok" {
 		r.evaluated = append(r.evaluated, s.Slug)
 		// dry-run は実際には実行していないので、次回の間隔判定を進めてはいけない。
-		if !r.opt.DryRun {
+		// step_recheck で間隔外に実行した日は、次回の発火日をずらさない。
+		if !r.opt.DryRun && !r.rechecked[s.Slug] {
 			r.writeStamp(s.Slug)
 		}
 	}
@@ -493,7 +503,7 @@ func (r *Runner) summaryEvent() *eventlog.SummaryEvent {
 		if streak == 0 {
 			streak = 1
 		}
-		sum.Actions = append(sum.Actions, eventlog.ActionItem{Step: a.step, ID: a.id, Text: a.text, StreakDays: streak, New: r.newIDs[a.id]})
+		sum.Actions = append(sum.Actions, eventlog.ActionItem{Step: a.step, ID: a.id, Text: a.text, StreakDays: streak, New: r.newIDs[a.id], Duty: r.duty[a.id]})
 	}
 	for _, t := range r.todos {
 		sum.Todos = append(sum.Todos, eventlog.TodoItem{Step: t.step, ID: t.id, Text: t.text})

@@ -75,7 +75,7 @@ zsh 版との違い:
 - `myroutine last` は既定で直近の実行をレンダラの形で描きます。保存済みの JSONL は `myroutine --jsonl last` で取り出せます
 - `myroutine done <id> [<id>...]` は要対応を片付けた印を付けます（下記「要対応の履歴」）。渡した id が 1 つでも未対応でなければ（存在しない・すでに閉じている）、何も記録せず終了コード 1 で終わります
 - `myroutine view [--no-open]` は要対応の履歴（`actions.jsonl`）を `$MYROUTINE_LOG_DIR/view.html` の 1 枚の HTML にして、既定ではブラウザで開きます（darwin は `open`、linux は `xdg-open`。開けなければパスを出して終了コード 1）。`--no-open` ならパスを出すだけです。未対応は初出が古い順、対応済み・解消済みは直近 30 日分だけを折りたたみの中に出します。各コマンドにコピーボタンが付きます。外部の CSS / JS は読みません
-- 宣言の検証が増えました。未知の `step_*` 変数、bool（`step_critical` / `step_parallel` / `step_interactive` / `step_abort_on_fail` / `step_destructive`）に `true` / `false` 以外、`step_timeout` に 0 以上の整数以外を書くとエラーになります
+- 宣言の検証が増えました。未知の `step_*` 変数、bool（`step_critical` / `step_parallel` / `step_interactive` / `step_abort_on_fail` / `step_destructive` / `step_recheck`）に `true` / `false` 以外、`step_timeout` に 0 以上の整数以外を書くとエラーになります
 - 逐次ステップは、runner が端末の前景にいるときだけ端末を受け取ります（ステップ内の `confirm` が読めるように）。終わり方にかかわらず端末は runner に戻ります
 - ロックは zsh 版と同じ `lock.d` を使うので、新旧を同時に起動すると後から起動した方が中止されます
 
@@ -159,6 +159,7 @@ step_verify() { [[ -z $(brew outdated --quiet) ]] }
 | `step_abort_on_fail` | `false` | 失敗したら続行可否を尋ねる |
 | `step_destructive` | `false` | dry-run では実行せず、`--yes` が無ければ確認を強制する |
 | `step_parallel` | `false` | 実行順で連続する parallel ステップを 1 グループとして同時に実行する。`step_destructive` / `step_abort_on_fail` とは併用できない |
+| `step_recheck` | `false` | このステップの要対応が未対応の間は、`step_cadence` に関係なく毎回実行する。対応の証拠（ログや記録ファイル）をステップ自身が確かめ、証拠があれば要対応を出さないことで解消にする。間隔外に実行した日は前回成功日を書かない。間隔外に実行されても副作用の無いステップだけに宣言する（Go 版のみ。[ADR 0010](docs/adr/0010-duty-and-recheck.md)） |
 | `step_interactive` | `false` | 実行中の出力を人が見る必要があるステップに宣言する。`--jsonl` 実行中でも生出力を stderr へそのまま流す（ログへの記録は宣言の有無にかかわらず従来どおり）。`step_parallel` とは併用できない |
 | `step_requires` | `()` | 無いコマンドがあれば失敗ではなく skip |
 | `step_requires_path` | `()` | 無いパスがあれば失敗ではなく skip |
@@ -181,6 +182,7 @@ step_verify() { [[ -z $(brew outdated --quiet) ]] }
 | `emit_summary "<一言>"` | 成功したときの結果行の一言（下の「結果行の書式」のルールに従う） |
 | `ok` / `warn` / `err` / `info` | 出力ヘルパー（本文。ログに残り、失敗時は末尾が画面に出る） |
 | `add_action <id> "<やること>" --cmd "<コマンド>"` | 要対応サマリに載る（劣化検知の対象）。`--cmd` は必須で、複数回指定できる（下の「要対応のコマンド」） |
+| `add_action <id> "<やること>" --cmd "<コマンド>" --duty` | 決まった作業（棚卸しなど）が未実施であることを示す。サマリでは劣化とは別の「未実施の決まった作業」の見出しに出る。履歴・連続日数・見送り判定は要対応と同じ（Go 版のみ。[ADR 0010](docs/adr/0010-duty-and-recheck.md)） |
 | `add_todo <id> "<きょう回すもの>"` | ルーティンセクションに載る（劣化検知の対象外） |
 | `add_info <id> "<事後報告>"` | 情報セクションに載る |
 | `capture [-d 既定値] VAR cmd...` | コマンド失敗を検知できる形で出力を受け取る |

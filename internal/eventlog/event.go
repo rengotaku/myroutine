@@ -57,6 +57,8 @@ type ActionItem struct {
 	Text       string `json:"text"`
 	StreakDays int    `json:"streak_days"`
 	New        bool   `json:"new"`
+	// Duty は add_action --duty（決まった作業が未実施）。false は劣化（ADR 0010）。
+	Duty bool `json:"duty,omitempty"`
 }
 
 // TodoItem は「きょう回すもの」。

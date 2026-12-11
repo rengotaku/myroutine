@@ -192,6 +192,7 @@ func hmsNow() string { return time.Now().Format("15:04:05") }
 // chanResult はステップがチャネル（fd 3）に書いた内容。
 type chanResult struct {
 	actions, todos, infos []item
+	duties                []string // actions のうち add_action --duty で出た id
 	summary               string
 	hasVerify             bool
 	runRC, verifyRC       int
@@ -256,6 +257,9 @@ func drainChan(path string) chanResult {
 		switch f[0] {
 		case "A":
 			cr.actions = append(cr.actions, item{num, get(2), unescape(get(3))})
+		case "U":
+			cr.actions = append(cr.actions, item{num, get(2), unescape(get(3))})
+			cr.duties = append(cr.duties, get(2))
 		case "T":
 			cr.todos = append(cr.todos, item{num, get(2), unescape(get(3))})
 		case "I":

@@ -2545,6 +2545,47 @@ assert_contains "$out" "サブコマンドと衝突しています: done" "予�
 fi
 
 # ─────────────────────────────────────────────────────────────────
+group "決まった作業 (add_action --duty) と step_recheck"
+# ─────────────────────────────────────────────────────────────────
+# Go 版だけの機能（ADR 0010）。zsh 版は移行中の旧実装なので入れない。
+if (( MR_GO )); then
+WED=$(zsh -c 'zmodload zsh/datetime; strftime -r %Y-%m-%d 2026-08-20')
+THU=$(zsh -c 'zmodload zsh/datetime; strftime -r %Y-%m-%d 2026-08-21')
+SAT=$(zsh -c 'zmodload zsh/datetime; strftime -r %Y-%m-%d 2026-08-22')
+
+newenv
+mkstep 10-review.sh 'step_name="月次の棚卸し"
+step_cadence=monthly
+step_recheck=true
+step_run() {
+  if [[ -f $MYROUTINE_LOG_DIR/evidence ]]; then emit_summary "実施済み"; return 0; fi
+  add_action pending "棚卸しが未実施" --cmd "/do-review" --duty
+  emit_summary "未実施"
+}'
+mkstep 20-plain.sh 'step_name="月次（recheck なし）"
+step_cadence=monthly
+step_run() {
+  add_action pending "未実施" --cmd "/do-plain" --duty
+  emit_summary "未実施"
+}'
+out=$(MYROUTINE_NOW_EPOCH=$TUE mr)
+assert_contains "$out" "未実施の決まった作業 2 件" "duty: --duty は劣化と別の見出しに出る"
+assert_not_contains "$out" "要対応 2 件" "duty: 劣化の見出しには数えない"
+
+out=$(MYROUTINE_NOW_EPOCH=$WED mr)
+assert_contains "$out" "棚卸しが未実施" "recheck: 未対応がある間は間隔外でも実行する"
+assert_eq "$(<$MYROUTINE_LOG_DIR/last-run/review)" "2026-08-19" "recheck: 間隔外の実行では前回成功日を進めない"
+
+: > "$MYROUTINE_LOG_DIR/evidence"
+out=$(MYROUTINE_NOW_EPOCH=$THU mr)
+assert_contains "$out" "解消 1 件: review.pending" "recheck: 証拠が出たら解消として記録する"
+
+out=$(MYROUTINE_NOW_EPOCH=$SAT mr)
+assert_not_contains "$out" "実施済み" "recheck: 未対応が無ければ間隔どおり skip する"
+assert_not_contains "$out" "解消" "recheck: recheck の無いステップは間隔外に実行されず、解消もされない"
+fi
+
+# ─────────────────────────────────────────────────────────────────
 print -r -- ""
 print -r -- "════════════════════════════════════"
 if (( FAIL == 0 )); then
