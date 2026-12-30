@@ -465,3 +465,63 @@ func TestActionCommandLineIsColored(t *testing.T) {
 		t.Errorf("説明の行まで着色された:\n%q", out)
 	}
 }
+
+// 再実行で 1 回目 fail・2 回目 ok の 2 つの step イベントを渡すと、
+// 末尾は成功 1 件 / 失敗 0 件になり、失敗したステップ名に出ない。
+func TestRetriedStepCountsFinalResultOnly(t *testing.T) {
+	st := NewState(false)
+	st.Run(eventlog.RunEvent{Total: 1, Log: "/tmp/x.txt"})
+	first := st.Step(eventlog.StepEvent{N: 1, Pos: 1, Name: "flaky", Slug: "flaky", Status: "fail", RC: 1})
+	second := st.Step(eventlog.StepEvent{N: 1, Pos: 1, Name: "flaky", Slug: "flaky", Status: "ok", Summary: "二回目", Attempt: 2})
+	if !strings.Contains(renderBlock(second, 100, false), "flaky（再実行）") {
+		t.Errorf("再実行の結果行に「（再実行）」が付かない: %s", renderBlock(second, 100, false))
+	}
+	start := st.Start(eventlog.StartEvent{N: 1, Pos: 1, Name: "flaky", Slug: "flaky", At: "08:00:00", Attempt: 2})
+	if !strings.Contains(renderBlock(start, 100, false), "flaky（再実行）") {
+		t.Errorf("再実行の開始行に「（再実行）」が付かない: %s", renderBlock(start, 100, false))
+	}
+	_ = first
+
+	var got strings.Builder
+	for _, b := range st.Summary(eventlog.SummaryEvent{Retried: []eventlog.RetriedItem{{N: 1, Name: "flaky", Slug: "flaky", Status: "ok"}}}) {
+		got.WriteString(renderBlock(b, 100, false))
+	}
+	out := got.String()
+	if !strings.Contains(out, "成功 1 件 / 失敗 0 件") {
+		t.Errorf("最終結果の件数になっていない:\n%s", out)
+	}
+	if strings.Contains(out, "失敗 1 件:") {
+		t.Errorf("再実行で成功したステップが失敗したステップ名に残った:\n%s", out)
+	}
+	if !strings.Contains(out, "再実行で成功 1 件: flaky") {
+		t.Errorf("再実行で成功した件数の行が無い:\n%s", out)
+	}
+}
+
+// 人の判断が要るものは、要対応とは別の見出しで、要対応より前に出て、
+// 要対応の件数に数えない。人の判断だけのときは「要対応なし」と出さない。
+func TestHumanActionsHaveOwnHeading(t *testing.T) {
+	mk := func(actions []eventlog.ActionItem) string {
+		st := NewState(false)
+		st.Run(eventlog.RunEvent{Total: 1})
+		var got strings.Builder
+		for _, b := range st.Summary(eventlog.SummaryEvent{Actions: actions}) {
+			got.WriteString(renderBlock(b, 100, false))
+		}
+		return got.String()
+	}
+	out := mk([]eventlog.ActionItem{
+		{Step: 1, ID: "a.pick", Text: "選ぶ\n      → $ x", Human: true},
+		{Step: 1, ID: "a.broken", Text: "壊れている\n      → $ y"},
+	})
+	if !strings.Contains(out, "人の判断が要るもの 1 件") || !strings.Contains(out, "要対応 1 件") {
+		t.Errorf("見出しと件数が分かれていない:\n%s", out)
+	}
+	if strings.Index(out, "人の判断が要るもの") > strings.Index(out, "要対応 1 件") {
+		t.Errorf("人の判断が要るものが要対応より後に出た:\n%s", out)
+	}
+	only := mk([]eventlog.ActionItem{{Step: 1, ID: "a.pick", Text: "選ぶ\n      → $ x", Human: true}})
+	if !strings.Contains(only, "人の判断が要るもの 1 件") || strings.Contains(only, "要対応なし") {
+		t.Errorf("人の判断だけのときに要対応なしと出た:\n%s", only)
+	}
+}

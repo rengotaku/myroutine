@@ -25,6 +25,7 @@ test:
 test-go: build
 	@echo "=== test-go ==="
 	@MYROUTINE_TEST_BIN=$(GO_RUNNER) $(ZSH_BIN) tests/myroutine.test.zsh
+	@$(ZSH_BIN) tests/retry-and-human.accept.zsh $(GO_RUNNER)
 
 # ステップは source される前提なので shebang を持たない。構文だけ確認する。
 syntax:

@@ -24,7 +24,6 @@ const (
 // runSequence は指定された順にステップを実行する。step_parallel の連続範囲は 1 グループ
 // として同時に実行する（ADR 0004）。戻り値は全体の終了コード（0 / 1）。
 func (r *Runner) runSequence(seq []int) int {
-	overall := 0
 	for i := 0; i < len(seq); {
 		if r.interrupted() {
 			return 1
@@ -52,22 +51,16 @@ func (r *Runner) runSequence(seq []int) int {
 				group = append(group, m)
 			}
 			// 1 つだけなら並列にする意味がない。逐次と同じ経路で流す。
-			var failed bool
 			if len(group) == 1 {
-				failed = r.runStep(s)
+				r.runStep(s)
 			} else {
-				failed = r.runParallelGroup(group)
-			}
-			if failed {
-				overall = 1
+				r.runParallelGroup(group)
 			}
 			// parallel ステップは step_abort_on_fail を宣言できない（宣言の検証で弾く）
 			i = j
 			continue
 		}
-		if r.runStep(s) {
-			overall = 1
-		}
+		r.runStep(s)
 		if r.interrupted() {
 			return 1
 		}
@@ -83,8 +76,115 @@ func (r *Runner) runSequence(seq []int) int {
 	if r.interrupted() {
 		return 1
 	}
+	// 失敗・タイムアウトしたステップを、全ステップの後に実行順で 1 回だけ再実行する。
+	// 全体実行のときだけ（指定実行・dry-run・中断した実行では行わない）。
+	if r.fullRun && !r.opt.DryRun {
+		if r.retryFailed() {
+			return 1
+		}
+	}
 	r.finish()
-	return overall
+	return r.finalExit(seq)
+}
+
+// finalExit は最終の結果だけで全体の終了コードを決める。critical の失敗と
+// gate の前提確認エラーだけが 1。再実行で成功したステップは数えない。
+func (r *Runner) finalExit(seq []int) int {
+	for _, n := range seq {
+		res := r.results[n]
+		if res == nil {
+			continue
+		}
+		if res.status != "fail" && res.status != "timeout" {
+			continue
+		}
+		s := r.step(n)
+		if s.Critical || r.gateErrs[n] {
+			return 1
+		}
+	}
+	return 0
+}
+
+// retryFailed は失敗・タイムアウトしたステップを実行順で 1 つずつ 1 回だけ再実行する。
+// 再実行の途中で中断されたら true を返す（履歴を書かずに終わる）。
+func (r *Runner) retryFailed() bool {
+	var candidates []*Step
+	for _, s := range r.steps {
+		res := r.results[s.N]
+		if res == nil || (res.status != "fail" && res.status != "timeout") {
+			continue
+		}
+		if !s.Retry || s.Destructive || s.Interactive {
+			continue
+		}
+		candidates = append(candidates, s)
+	}
+	for _, s := range candidates {
+		if r.interrupted() {
+			return true
+		}
+		r.discardReports(s)
+		r.emit("start", r.startEvent(s, 2))
+		_ = os.WriteFile(r.outPath(s.N), nil, 0o600)
+		res := r.execStep(r.ctx, s, false)
+		r.lastRC = res.rc
+		if res.interrupted || r.interrupted() {
+			r.logStepOutput(s, true, 2)
+			return true
+		}
+		r.finalize(s, res, 2)
+		status := ""
+		if final := r.results[s.N]; final != nil {
+			status = final.status
+		}
+		r.retried = append(r.retried, eventlog.RetriedItem{N: s.N, Name: s.Name, Slug: s.Slug, Status: status})
+	}
+	return false
+}
+
+// discardReports は再実行に入るとき、そのステップの 1 回目の報告を捨てる。
+// 2 回目の報告だけが残るようにするため、要対応・todo・情報・一言・duty と
+// human の印・末尾・結果を消す。ほかのステップの分には触らない。
+func (r *Runner) discardReports(s *Step) {
+	n := s.N
+	var actions []item
+	for _, a := range r.actions {
+		if a.step == n {
+			delete(r.duty, a.id)
+			delete(r.human, a.id)
+			continue
+		}
+		actions = append(actions, a)
+	}
+	r.actions = actions
+	// 対応する action が既に無い印も残さない（同じステップの slug で消す）
+	for id := range r.duty {
+		if slugOfID(id) == s.Slug {
+			delete(r.duty, id)
+		}
+	}
+	for id := range r.human {
+		if slugOfID(id) == s.Slug {
+			delete(r.human, id)
+		}
+	}
+	r.todos = discardItemsByStep(r.todos, n)
+	r.infos = discardItemsByStep(r.infos, n)
+	delete(r.summary, n)
+	delete(r.tails, n)
+	delete(r.cadence, n)
+	delete(r.results, n)
+}
+
+func discardItemsByStep(items []item, n int) []item {
+	var kept []item
+	for _, it := range items {
+		if it.step != n {
+			kept = append(kept, it)
+		}
+	}
+	return kept
 }
 
 // handleDisabled は無効ステップを実行せず、理由と disabled を記録する。
@@ -95,7 +195,7 @@ func (r *Runner) handleDisabled(s *Step) {
 		r.diag.dim("⊘ 無効: " + s.Disabled)
 		r.diag.line("    戻すには steps.d/" + s.Slug + ".sh の step_disabled を消す")
 	}
-	r.record(s, "disabled", 0, 0, s.Disabled, "")
+	r.record(s, "disabled", 0, 0, s.Disabled, "", 1)
 }
 
 // interactiveHeader は --jsonl で step_interactive のステップの見出しを stderr に出す。
@@ -120,17 +220,17 @@ func (r *Runner) runStep(s *Step) bool {
 		r.lastRC = 0
 		return false
 	}
-	r.emit("start", r.startEvent(s))
+	r.emit("start", r.startEvent(s, 1))
 	_ = os.WriteFile(r.outPath(s.N), nil, 0o600)
 	res := r.execStep(r.ctx, s, false)
 	r.lastRC = res.rc
 	if res.interrupted || r.interrupted() {
 		// 中断でも、そこまでの出力は日次ログに残す（一時ディレクトリは消える）。
 		// 結果の記録と履歴の更新はしない。
-		r.logStepOutput(s, true)
+		r.logStepOutput(s, true, 1)
 		return false
 	}
-	return r.finalize(s, res)
+	return r.finalize(s, res, 1)
 }
 
 // gate は実行前のふるい。前提・実行間隔・破壊的ステップの確認を 1 か所に集める。
@@ -139,12 +239,13 @@ func (r *Runner) gate(s *Step) gateResult {
 	missing, err := r.checkRequires(s)
 	if err != nil {
 		r.diag.err("前提条件の確認に失敗しました")
-		r.record(s, "fail", 1, 0, "requires check failed", "")
+		r.gateErrs[s.N] = true
+		r.record(s, "fail", 1, 0, "requires check failed", "", 1)
 		return gateErr
 	}
 	if missing != "" {
 		// 画面にはレンダラが結果行「⊘ [位置/全件] 名前  skip（〇〇 が無い）」として出す
-		r.record(s, "skip", 0, 0, missing, "")
+		r.record(s, "skip", 0, 0, missing, "", 1)
 		return gateSkip
 	}
 	// 実行間隔は全体実行のときだけ見る（指定実行は明示指定なので判定しない）
@@ -158,18 +259,18 @@ func (r *Runner) gate(s *Step) gateResult {
 		if !due {
 			// 途中には出さない。末尾の「今日は対象外」一覧に名前と次回の日付つきで出る
 			r.cadence[s.N] = r.cadenceSkipView(s)
-			r.record(s, "skip", 0, 0, "cadence: "+why, "")
+			r.record(s, "skip", 0, 0, "cadence: "+why, "", 1)
 			return gateSkip
 		}
 	}
 	if s.Destructive {
 		if r.opt.DryRun {
-			r.record(s, "skip", 0, 0, "dry-run (destructive)", "")
+			r.record(s, "skip", 0, 0, "dry-run (destructive)", "", 1)
 			return gateSkip
 		}
 		// ステップ側が confirm を呼び忘れても本体が埋める
 		if !r.confirm("「" + s.Name + "」は破壊的な操作を含みます。実行しますか?") {
-			r.record(s, "skip", 0, 0, "declined (destructive)", "")
+			r.record(s, "skip", 0, 0, "declined (destructive)", "", 1)
 			return gateSkip
 		}
 	}
@@ -251,11 +352,14 @@ func (r *Runner) confirm(msg string) bool {
 
 // finalize は実行結果を分類して記録する。逐次・並列に共通の唯一の出口。
 // 戻り値は critical の失敗かどうか（呼び出し側が全体の失敗として拾う）。
-func (r *Runner) finalize(s *Step, res execResult) bool {
+func (r *Runner) finalize(s *Step, res execResult, attempt int) bool {
 	cr := drainChan(r.chanPath(s.N))
 	r.actions = append(r.actions, cr.actions...)
 	for _, id := range cr.duties {
 		r.duty[id] = true
+	}
+	for _, id := range cr.humans {
+		r.human[id] = true
 	}
 	r.checkActionCommands(s, cr.actions)
 	r.todos = append(r.todos, cr.todos...)
@@ -271,7 +375,7 @@ func (r *Runner) finalize(s *Step, res execResult) bool {
 		}
 	}
 
-	out := r.logStepOutput(s, false)
+	out := r.logStepOutput(s, false, attempt)
 	// 成功したステップの出力は保持しない（失敗時だけ末尾を tail として載せる）
 	if res.rc != 0 || res.timedOut {
 		r.tails[s.N] = tailLines(string(out), 20)
@@ -284,22 +388,22 @@ func (r *Runner) finalize(s *Step, res execResult) bool {
 	// 終了コードの値で内部事情を判別しない（ステップが同じ値を返しうる）
 	case res.timedOut:
 		r.diag.err(fmt.Sprintf("%s がタイムアウトしました (%ds)", s.Name, res.limit))
-		r.record(s, "timeout", res.rc, res.ms, fmt.Sprintf("%ds", res.limit), res.ended)
+		r.record(s, "timeout", res.rc, res.ms, fmt.Sprintf("%ds", res.limit), res.ended, attempt)
 		failed = true
 	case res.rc == 0:
 		r.checkSummary(s)
-		r.record(s, "ok", 0, res.ms, "", res.ended)
+		r.record(s, "ok", 0, res.ms, "", res.ended, attempt)
 	case cr.sourceFailed:
 		r.diag.err("ステップの読み込みに失敗しました")
-		r.record(s, "fail", res.rc, res.ms, "source failed", res.ended)
+		r.record(s, "fail", res.rc, res.ms, "source failed", res.ended, attempt)
 		failed = true
 	case cr.runUndefined:
 		r.diag.err("step_run が定義されていません")
-		r.record(s, "fail", res.rc, res.ms, "step_run undefined", res.ended)
+		r.record(s, "fail", res.rc, res.ms, "step_run undefined", res.ended, attempt)
 		failed = true
 	default:
 		r.diag.err(fmt.Sprintf("%s に失敗しました (rc=%d)", s.Name, res.rc))
-		r.record(s, "fail", res.rc, res.ms, "", res.ended)
+		r.record(s, "fail", res.rc, res.ms, "", res.ended, attempt)
 		failed = true
 	}
 	// dry-run は実行予定（run が出す [dry-run] の行）を見せるのが目的なので、
@@ -320,12 +424,16 @@ func (r *Runner) finalize(s *Step, res execResult) bool {
 }
 
 // logStepOutput はステップの出力（out.N）を見出し付きで日次ログへ書き、中身を返す。
-func (r *Runner) logStepOutput(s *Step, interrupted bool) []byte {
+func (r *Runner) logStepOutput(s *Step, interrupted bool, attempt int) []byte {
 	out, _ := os.ReadFile(r.outPath(s.N))
-	head := fmt.Sprintf("\n── [%d] %s ──\n", s.N, s.Name)
-	if interrupted {
-		head = fmt.Sprintf("\n── [%d] %s（中断）──\n", s.N, s.Name)
+	label := s.Name
+	if attempt >= 2 {
+		label += "（再実行）"
 	}
+	if interrupted {
+		label += "（中断）"
+	}
+	head := fmt.Sprintf("\n── [%d] %s ──\n", s.N, label)
 	_, _ = r.log.Write(append([]byte(head), out...))
 	return out
 }
@@ -351,7 +459,7 @@ func tailLines(out string, n int) []string {
 
 // record は 1 ステップの結果を記録し、step イベントを出す。全ステップの結果が
 // 通る唯一の出口（skip / fail / disabled を含む）。
-func (r *Runner) record(s *Step, status string, rc int, ms int64, note, ended string) {
+func (r *Runner) record(s *Step, status string, rc int, ms int64, note, ended string, attempt int) {
 	if ended == "" {
 		ended = hmsNow()
 	}
@@ -373,14 +481,21 @@ func (r *Runner) record(s *Step, status string, rc int, ms int64, note, ended st
 		N: s.N, Name: s.Name, Slug: s.Slug, Status: status, RC: rc, DurationMs: ms,
 		Summary: r.summary[s.N], Note: note, Tail: tail, Pos: r.posOf[s.N], EndedAt: ended,
 	}
+	if attempt >= 2 {
+		ev.Attempt = attempt
+	}
 	if c, ok := r.cadence[s.N]; ok && status == "skip" {
 		ev.Cadence, ev.LastRun, ev.NextDue = c.label, c.last, c.next
 	}
 	r.emit("step", ev)
 }
 
-func (r *Runner) startEvent(s *Step) *eventlog.StartEvent {
-	return &eventlog.StartEvent{N: s.N, Pos: r.posOf[s.N], Name: s.Name, Slug: s.Slug, At: hmsNow()}
+func (r *Runner) startEvent(s *Step, attempt int) *eventlog.StartEvent {
+	ev := &eventlog.StartEvent{N: s.N, Pos: r.posOf[s.N], Name: s.Name, Slug: s.Slug, At: hmsNow()}
+	if attempt >= 2 {
+		ev.Attempt = attempt
+	}
+	return ev
 }
 
 // maybeAbort は step_abort_on_fail のステップが失敗したら続行可否を尋ねる。
@@ -427,7 +542,7 @@ func (r *Runner) runParallelGroup(group []*Step) bool {
 			break
 		}
 		// 実行に入る瞬間に流す。start はメインの goroutine から出す。
-		r.emit("start", r.startEvent(s))
+		r.emit("start", r.startEvent(s, 1))
 		wg.Add(1)
 		go func(s *Step) {
 			defer wg.Done()
@@ -443,7 +558,7 @@ func (r *Runner) runParallelGroup(group []*Step) bool {
 		// 中断でも、実行に入ったステップの出力は番号順に日次ログへ残す
 		for _, s := range group {
 			if _, ok := results[s.N]; ok {
-				r.logStepOutput(s, true)
+				r.logStepOutput(s, true, 1)
 			}
 		}
 		return overall
@@ -455,7 +570,7 @@ func (r *Runner) runParallelGroup(group []*Step) bool {
 			continue // ゲートで skip / エラーとして記録済み
 		}
 		r.lastRC = res.rc
-		if r.finalize(s, res) {
+		if r.finalize(s, res, 1) {
 			overall = true
 		}
 	}
@@ -497,13 +612,14 @@ func (r *Runner) summaryEvent() *eventlog.SummaryEvent {
 		Infos:    []eventlog.InfoItem{},
 		Resolved: append([]string{}, r.resolved...),
 		Disabled: []eventlog.DisabledItem{},
+		Retried:  r.retried,
 	}
 	for _, a := range r.actions {
 		streak := r.streak[a.id]
 		if streak == 0 {
 			streak = 1
 		}
-		sum.Actions = append(sum.Actions, eventlog.ActionItem{Step: a.step, ID: a.id, Text: a.text, StreakDays: streak, New: r.newIDs[a.id], Duty: r.duty[a.id]})
+		sum.Actions = append(sum.Actions, eventlog.ActionItem{Step: a.step, ID: a.id, Text: a.text, StreakDays: streak, New: r.newIDs[a.id], Duty: r.duty[a.id], Human: r.human[a.id]})
 	}
 	for _, t := range r.todos {
 		sum.Todos = append(sum.Todos, eventlog.TodoItem{Step: t.step, ID: t.id, Text: t.text})
@@ -534,6 +650,7 @@ func (r *Runner) writeJSON(sum *eventlog.SummaryEvent) {
 		Infos:    sum.Infos,
 		Resolved: sum.Resolved,
 		Disabled: sum.Disabled,
+		Retried:  sum.Retried,
 	}
 	for _, s := range r.steps {
 		res, ok := r.results[s.N]

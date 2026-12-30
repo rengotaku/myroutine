@@ -24,6 +24,8 @@ type StartEvent struct {
 	Name string `json:"name"`
 	Slug string `json:"slug"`
 	At   string `json:"at"` // HH:MM:SS
+	// Attempt は再実行のときだけ 2。1 回目は出力しない（古い読み手の入力を変えない）
+	Attempt int `json:"attempt,omitempty"`
 }
 
 // StepEvent は1ステップの結果を表す。
@@ -48,6 +50,8 @@ type StepEvent struct {
 	Cadence string `json:"cadence,omitempty"`
 	LastRun string `json:"last_run,omitempty"`
 	NextDue string `json:"next_due,omitempty"`
+	// Attempt は再実行のときだけ 2。1 回目は出力しない
+	Attempt int `json:"attempt,omitempty"`
 }
 
 // ActionItem は要対応（放置すると困る）項目。
@@ -59,6 +63,8 @@ type ActionItem struct {
 	New        bool   `json:"new"`
 	// Duty は add_action --duty（決まった作業が未実施）。false は劣化（ADR 0010）。
 	Duty bool `json:"duty,omitempty"`
+	// Human は add_action --human（人の判断が要るもの）。false には出力しない
+	Human bool `json:"human,omitempty"`
 }
 
 // TodoItem は「きょう回すもの」。
@@ -83,6 +89,14 @@ type DisabledItem struct {
 	Reason string `json:"reason"`
 }
 
+// RetriedItem は再実行したステップ 1 本と、その最終の状態を表す。
+type RetriedItem struct {
+	N      int    `json:"n"`
+	Name   string `json:"name"`
+	Slug   string `json:"slug"`
+	Status string `json:"status"`
+}
+
 // SummaryEvent は実行全体のまとめ。
 type SummaryEvent struct {
 	WallMs   int64          `json:"wall_ms"`
@@ -91,6 +105,8 @@ type SummaryEvent struct {
 	Infos    []InfoItem     `json:"infos"`
 	Resolved []string       `json:"resolved"`
 	Disabled []DisabledItem `json:"disabled"`
+	// Retried は再実行したステップの最終結果。再実行が無ければ出力しない
+	Retried []RetriedItem `json:"retried,omitempty"`
 }
 
 // Event は 1 行分のデコード結果。Ev が種別を表し、対応するフィールドだけが
@@ -165,6 +181,7 @@ type JSONResult struct {
 	Infos    []InfoItem     `json:"infos"`
 	Resolved []string       `json:"resolved"`
 	Disabled []DisabledItem `json:"disabled"`
+	Retried  []RetriedItem  `json:"retried,omitempty"`
 }
 
 // Encode は v を 1 行の JSON にする（末尾の改行は含まない）。HTML 用の

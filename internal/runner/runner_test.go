@@ -445,3 +445,91 @@ func TestCadenceSkipView(t *testing.T) {
 		}
 	}
 }
+
+// 再実行に入るとき、そのステップの 1 回目の報告（要対応・todo・情報・一言・duty と
+// human の印）を捨てる。ほかのステップの分は残る。
+func TestDiscardReportsForRetry(t *testing.T) {
+	r := &Runner{
+		actions: []item{{1, "other.a", "他の要対応"}, {2, "flaky.bad", "1 回目"}, {2, "flaky.duty", "1 回目の duty"}},
+		todos:   []item{{2, "flaky.todo", "1 回目の todo"}, {1, "other.todo", "他の todo"}},
+		infos:   []item{{2, "flaky.info", "1 回目の情報"}, {1, "other.info", "他の情報"}},
+		summary: map[int]string{1: "他の一言", 2: "1 回目の一言"},
+		tails:   map[int][]string{2: {"1 回目の末尾"}},
+		duty:    map[string]bool{"flaky.duty": true, "other.duty": true},
+		human:   map[string]bool{"flaky.human": true, "other.human": true},
+		results: map[int]*result{1: {status: "ok"}, 2: {status: "fail", rc: 1}},
+	}
+	r.discardReports(&Step{N: 2, Slug: "flaky"})
+	if len(r.actions) != 1 || r.actions[0].id != "other.a" {
+		t.Errorf("actions = %+v", r.actions)
+	}
+	if len(r.todos) != 1 || r.todos[0].id != "other.todo" {
+		t.Errorf("todos = %+v", r.todos)
+	}
+	if len(r.infos) != 1 || r.infos[0].id != "other.info" {
+		t.Errorf("infos = %+v", r.infos)
+	}
+	if _, ok := r.summary[2]; ok || r.summary[1] != "他の一言" {
+		t.Errorf("summary = %v", r.summary)
+	}
+	if _, ok := r.tails[2]; ok || len(r.tails) != 0 {
+		t.Errorf("tails = %v", r.tails)
+	}
+	if r.duty["flaky.duty"] || !r.duty["other.duty"] {
+		t.Errorf("duty = %v", r.duty)
+	}
+	if r.human["flaky.human"] || !r.human["other.human"] {
+		t.Errorf("human = %v", r.human)
+	}
+	if _, ok := r.results[2]; ok {
+		t.Errorf("1 回目の結果が残っている")
+	}
+}
+
+// 2 回目の報告に、1 回目と同じ id の要対応があっても 1 件だけになる。
+func TestRetrySameActionIDCountsOnce(t *testing.T) {
+	r := &Runner{
+		actions: []item{{1, "other.a", "他の要対応"}, {2, "flaky.bad", "1 回目"}},
+		todos:   []item{}, infos: []item{},
+		summary: map[int]string{}, tails: map[int][]string{},
+		duty: map[string]bool{}, human: map[string]bool{},
+		results: map[int]*result{2: {status: "fail"}},
+	}
+	r.discardReports(&Step{N: 2, Slug: "flaky"})
+	r.actions = append(r.actions, item{2, "flaky.bad", "2 回目"})
+	count := 0
+	for _, a := range r.actions {
+		if a.id == "flaky.bad" {
+			count++
+			if a.text != "2 回目" {
+				t.Errorf("本文 = %q, want 2 回目", a.text)
+			}
+		}
+	}
+	if count != 1 {
+		t.Errorf("flaky.bad の件数 = %d, want 1", count)
+	}
+	if len(r.actions) != 2 {
+		t.Errorf("actions = %+v", r.actions)
+	}
+}
+
+// step_retry は true / false だけを受け付け、既定は true。
+func TestStepRetryDeclaration(t *testing.T) {
+	s, msg := meta(t, "M\tstep_name\tscalar\tA\nD\n")
+	if s == nil || !s.Retry {
+		t.Fatalf("既定で true にならない: s=%+v msg=%s", s, msg)
+	}
+	s, msg = meta(t, "M\tstep_name\tscalar\tA\nM\tstep_retry\tscalar\tfalse\nD\n")
+	if s == nil || s.Retry {
+		t.Fatalf("false を読めない: s=%+v msg=%s", s, msg)
+	}
+	s, msg = meta(t, "M\tstep_name\tscalar\tA\nM\tstep_retry\tscalar\ttrue\nD\n")
+	if s == nil || !s.Retry {
+		t.Fatalf("true を読めない: s=%+v msg=%s", s, msg)
+	}
+	s, msg = meta(t, "M\tstep_name\tscalar\tA\nM\tstep_retry\tscalar\tyes\nD\n")
+	if s != nil || !strings.Contains(msg, "step_retry に使えるのは true / false だけです") {
+		t.Errorf("true/false 以外のエラーにならない: s=%v msg=%q", s, msg)
+	}
+}

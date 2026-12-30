@@ -69,6 +69,7 @@ main
       │    ├─ _mr_exec_parallel &   実行だけを背景へ。結果はファイルで返す
       │    └─ 番号順に flush        溜めた出力を流し、_mr_step_finalize で記録
       ├─ _mr_maybe_abort            step_abort_on_fail の失敗なら続行可否を尋ねる
+      ├─ retryFailed（Go 版）       失敗・タイムアウトしたステップを実行順で 1 回だけ再実行
       └─ _mr_finish
            ├─ _mr_analyze_history   連続日数・NEW・解消を算出
            ├─ サマリ出力             人間向け or --json
@@ -126,6 +127,7 @@ slug にドットを許さないのは、`<slug>.<id>` から slug を一意に�
 
 | 枠 | 入口 | 意味 | 履歴 |
 |---|---|---|---|
+| ⚠ 人の判断が要るもの | `add_action --human` | 人が決めないと進まない（要対応より前に別見出し） | 要対応と同じ（ADR 0012） |
 | ⚠ 要対応 | `add_action` | 本来は無いはずのものが出ている＝劣化 | 記録する（連続日数・NEW・解消） |
 | ⚠ 未実施の決まった作業 | `add_action --duty` | 決まった作業（棚卸しなど）がまだ済んでいない | 要対応と同じ（ADR 0010） |
 | 📋 きょう回すもの | `add_todo` | 毎日そこにある定常のやること | 記録しない |
@@ -152,6 +154,8 @@ slug にドットを許さないのは、`<slug>.<id>` から slug を一意に�
 | ステップを追加する | `steps.d/` に `<slug>.sh` を置き、`order` に slug を足す（本体は触らない） |
 | ステップの順序を変える | `steps.d/order` の行を入れ替える（本体も id も変わらない） |
 | 出力の見た目を変える | `_mr_summary_human` / `ok` `warn` `err` `info` / `_mr_hdr` |
+| 失敗したステップの再実行（条件・回数・報告の破棄） | `internal/runner/sequence.go` の `retryFailed` / `discardReports`、宣言は `internal/runner/meta.go`（ADR 0011） |
+| 人の判断が要る要対応の印と見出し | `lib/prelude.zsh` の `add_action --human`、`internal/runner/step.go` の fd 3 `H`、`internal/format/format.go` の `Summary`（ADR 0012） |
 | JSON の項目を増やす | `_mr_summary_json` |
 | `--jsonl` の項目を増やす | `_mr_jsonl_emit_start` / `_mr_jsonl_emit_step`、受け側は `internal/eventlog` と `internal/format` |
 | 滞留の強調しきい値 | `MYROUTINE_STREAK_WARN` |
@@ -219,7 +223,7 @@ internal/runner/
   order.go                     ← steps.d/order の読み取りと食い違いの検出
   meta.go                      ← prelude の meta モードで宣言を取り、検証する
   runner.go                    ← 全体の流れ・ロック・シグナル・出力先の用意
-  sequence.go                  ← ゲート・実行・記録・並列グループ・abort・サマリ
+  sequence.go                  ← ゲート・実行・記録・並列グループ・abort・再実行（retryFailed）・サマリ
   step.go                      ← 1 ステップの起動と待機（タイムアウト・前景・fd 3 の読み戻し）
   proc.go                      ← 子孫の列挙と停止（TERM → 2 秒 → KILL）
   tty.go / tty_*.go            ← 端末の前景の受け渡し・y/N の読み取り
@@ -243,7 +247,7 @@ Go の runner はステップを `zsh <prelude> meta|requires|exec <step.sh>` �
 | 向き | 経路 | 中身 |
 |---|---|---|
 | runner → ステップ | 環境変数 | `MR_DRY_RUN` / `MR_YES` / `MR_IN_PARALLEL` / `MR_STEP_NUM` / `MR_STEP_SLUG` / `MR_NO_COLOR`（prelude が `_MR_*` に移して消す）、`MYROUTINE_TIMEOUT`（`--timeout` を反映した実効値） |
-| ステップ → runner | fd 3 | exec: `A` / `T` / `I` / `S` / `V` / `E`（ADR 0006 表1）。meta: `M`（宣言 1 つ）/ `E` / `D`（最後まで書けた印）。requires: `Q`（欠けている前提 1 つ）/ `E` / `D` |
+| ステップ → runner | fd 3 | exec: `A` / `U`（--duty）/ `H`（--human）/ `T` / `I` / `S` / `V` / `E`（ADR 0006 表1）。meta: `M`（宣言 1 つ）/ `E` / `D`（最後まで書けた印）。requires: `Q`（欠けている前提 1 つ）/ `E` / `D` |
 
 ステップの source は 3 回（meta、ゲート時点の requires、exec）。前提の有無は requires モードが
 ステップを source してから `command -v` / `-e` で確かめる（ステップ内の関数・トップレベルで足した PATH・

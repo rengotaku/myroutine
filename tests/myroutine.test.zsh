@@ -2589,6 +2589,42 @@ mkstep 10-bad.sh 'step_name="値の無い --cmd"
 step_run() { add_action a "本文" --cmd --duty; emit_summary "x" }'
 out=$(mr)
 assert_contains "$out" "--cmd の後ろにコマンドがありません" "duty: --cmd の値の位置の --duty をコマンドにしない"
+
+group "失敗したステップの再実行と人の判断の印"
+
+newenv
+mkstep 10-flaky.sh 'step_name="たまに失敗"
+step_run() {
+  print x >> "$MR_TD/flaky-count"
+  local n=""
+  n=$(wc -l < "$MR_TD/flaky-count" | tr -d " ")
+  (( n == 1 )) && return 1
+  emit_summary "二回目で成功"
+}'
+out=$(mr)
+assert_contains "$out" "再実行で成功 1 件: たまに失敗" "retry: 再実行で成功したステップをまとめに出す"
+assert_contains "$out" "たまに失敗（再実行）" "retry: 再実行の行に（再実行）が付く"
+assert_contains "$out" "成功 1 件 / 失敗 0 件" "retry: 件数は最終の結果で数える"
+assert_contains "$(cat "$MYROUTINE_LOG_DIR/history.tsv")" "flaky" "retry: 再実行で成功したステップを履歴の成功に入れる"
+
+newenv
+mkstep 10-noretry.sh 'step_name="再実行しない"
+step_retry=false
+step_run() { print x >> "$MR_TD/noretry-count"; return 1 }'
+out=$(mr --jsonl)
+assert_eq "$(wc -l < "$MR_TD/noretry-count" | tr -d ' ')" "1" "retry: step_retry=false は再実行しない"
+
+newenv
+mkstep 10-ask.sh 'step_name="判断待ち"
+step_run() {
+  add_action pick "どちらにするか" --cmd "make pick" --human
+  emit_summary "判断を待つ"
+}'
+out=$(mr)
+assert_contains "$out" "人の判断が要るもの 1 件" "human: 専用の見出しが出る"
+assert_not_contains "$out" "要対応なし" "human: 人の判断だけのときは要対応なしと出さない"
+out=$(mr --jsonl)
+assert_contains "$out" '"human":true' "human: --jsonl の要対応に human:true が付く"
 fi
 
 # ─────────────────────────────────────────────────────────────────

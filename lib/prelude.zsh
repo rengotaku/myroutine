@@ -19,6 +19,7 @@
 # 出力（fd 3、1 行 1 レコード。本文は % → %25、改行 → %0A、タブ → %09 で符号化）:
 #   exec:  A / T / I   kind<TAB>num<TAB>slug.id<TAB>text   add_action / add_todo / add_info
 #          U           U<TAB>num<TAB>slug.id<TAB>text       add_action --duty（決まった作業）
+#          H           H<TAB>num<TAB>slug.id<TAB>text       add_action --human（人の判断が要るもの）
 #          S           S<TAB>num<TAB>slug.summary<TAB>text  emit_summary
 #          V           V<TAB>num<TAB>run_rc<TAB>verify_rc   step_verify があるとき
 #          E           E<TAB>num<TAB>source_failed | step_run_undefined
@@ -101,8 +102,9 @@ _mr_emit() {
   print -r -- "$kind"$'\t'"${_MR_STEP_NUM}"$'\t'"${_MR_STEP_SLUG}.${id}"$'\t'"$REPLY" >&3
 }
 # 要対応は「何が起きているか」と「人が貼って打つコマンド」を分けて受け取る。
-#   add_action <id> <本文> --cmd <コマンド> [--cmd <コマンド>...] [--duty]
+#   add_action <id> <本文> --cmd <コマンド> [--cmd <コマンド>...] [--duty | --human]
 # --duty は「決まった作業（棚卸しなど）が未実施」を表す。劣化とは別の見出しに出る（ADR 0010）。
+# --human は「人の判断が要るもの」を表す。要対応より前の別の見出しに出る。
 # コマンドは本文の後ろに「→ $ <コマンド>」の行として付き、要対応の表示で色付け・
 # 折り返し除外の対象になる。--cmd の無い要対応は Go 版の runner が要対応に積む（#58）。
 add_action() {
@@ -110,17 +112,21 @@ add_action() {
     print -ru2 -- "A: id と本文の両方が必要です"
     return 1
   fi
-  local id=$1 text=$2 kind=A
+  local id=$1 text=$2 kind=A has_duty=0 has_human=0
   shift 2
   while (( $# )); do
     case $1 in
       --duty)
-        kind=U
+        has_duty=1
+        shift
+        ;;
+      --human)
+        has_human=1
         shift
         ;;
       --cmd)
         # 空白だけの値や、値の位置に来た --cmd はコマンドとして扱わない
-        if (( $# < 2 )) || [[ -z ${2//[[:space:]]/} || $2 == --cmd || $2 == --duty ]]; then
+        if (( $# < 2 )) || [[ -z ${2//[[:space:]]/} || $2 == --cmd || $2 == --duty || $2 == --human ]]; then
           print -ru2 -- "A: --cmd の後ろにコマンドがありません: ${id}"
           return 1
         fi
@@ -133,6 +139,12 @@ add_action() {
         ;;
     esac
   done
+  if (( has_duty && has_human )); then
+    print -ru2 -- "A: --human と --duty は同時に指定できません: ${id}"
+    return 1
+  fi
+  (( has_duty )) && kind=U
+  (( has_human )) && kind=H
   _mr_emit $kind "$id" "$text"
 }
 add_todo()   { _mr_emit T "$1" "$2" }
