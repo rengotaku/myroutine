@@ -193,6 +193,7 @@ func hmsNow() string { return time.Now().Format("15:04:05") }
 type chanResult struct {
 	actions, todos, infos []item
 	duties                []string // actions のうち add_action --duty で出た id
+	humans                []string // actions のうち add_action --human で出た id
 	summary               string
 	hasVerify             bool
 	runRC, verifyRC       int
@@ -260,6 +261,9 @@ func drainChan(path string) chanResult {
 		case "U":
 			cr.actions = append(cr.actions, item{num, get(2), unescape(get(3))})
 			cr.duties = append(cr.duties, get(2))
+		case "H":
+			cr.actions = append(cr.actions, item{num, get(2), unescape(get(3))})
+			cr.humans = append(cr.humans, get(2))
 		case "T":
 			cr.todos = append(cr.todos, item{num, get(2), unescape(get(3))})
 		case "I":

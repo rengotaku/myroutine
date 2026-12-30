@@ -105,3 +105,90 @@ func TestEncodeEventRoundTrip(t *testing.T) {
 		t.Errorf("start = %s", line)
 	}
 }
+
+// attempt / retried / human は、値が無いとき JSON に出さない（古い読み手の入力を変えない）。
+func TestOptionalFieldsOmittedWhenEmpty(t *testing.T) {
+	stepLine, err := EncodeEvent("step", &StepEvent{N: 1, Name: "A", Slug: "a", Status: "ok", Tail: []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(stepLine), `"attempt"`) {
+		t.Errorf("attempt が無いのに JSON に出た: %s", stepLine)
+	}
+	startLine, err := EncodeEvent("start", &StartEvent{N: 1, Name: "A", Slug: "a", At: "08:00:00"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(startLine), `"attempt"`) {
+		t.Errorf("start の attempt が無いのに JSON に出た: %s", startLine)
+	}
+	sumLine, err := EncodeEvent("summary", &SummaryEvent{
+		Actions:  []ActionItem{{Step: 1, ID: "a.bad", Text: "壊れている"}},
+		Todos:    []TodoItem{},
+		Infos:    []InfoItem{},
+		Resolved: []string{},
+		Disabled: []DisabledItem{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(sumLine), `"retried"`) {
+		t.Errorf("retried が無いのに JSON に出た: %s", sumLine)
+	}
+	if strings.Contains(string(sumLine), `"human"`) {
+		t.Errorf("human が付かない要対応に human が出た: %s", sumLine)
+	}
+}
+
+// attempt / retried / human は、値があるときだけ出て読み戻せる。
+func TestOptionalFieldsPresentWhenSet(t *testing.T) {
+	stepLine, err := EncodeEvent("step", &StepEvent{N: 1, Name: "A", Slug: "a", Status: "ok", Attempt: 2, Tail: []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(stepLine), `"attempt":2`) {
+		t.Errorf("attempt が出ない: %s", stepLine)
+	}
+	ev, err := Parse(stepLine)
+	if err != nil || ev.Step == nil || ev.Step.Attempt != 2 {
+		t.Fatalf("attempt を読み戻せない: %v %+v", err, ev.Step)
+	}
+	startLine, err := EncodeEvent("start", &StartEvent{N: 1, Name: "A", Slug: "a", At: "08:00:00", Attempt: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(startLine), `"attempt":2`) {
+		t.Errorf("start の attempt が出ない: %s", startLine)
+	}
+	sumLine, err := EncodeEvent("summary", &SummaryEvent{
+		Actions:  []ActionItem{{Step: 1, ID: "a.pick", Text: "選ぶ", Human: true}},
+		Todos:    []TodoItem{},
+		Infos:    []InfoItem{},
+		Resolved: []string{},
+		Disabled: []DisabledItem{},
+		Retried:  []RetriedItem{{N: 1, Name: "A", Slug: "a", Status: "ok"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(sumLine), `"human":true`) {
+		t.Errorf("human が出ない: %s", sumLine)
+	}
+	if !strings.Contains(string(sumLine), `"retried":[{"n":1,"name":"A","slug":"a","status":"ok"}]`) {
+		t.Errorf("retried が出ない: %s", sumLine)
+	}
+	res, err := Encode(JSONResult{Steps: []JSONStep{}, Retried: []RetriedItem{{N: 1, Name: "A", Slug: "a", Status: "ok"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(res), `"retried":[{"n":1,"name":"A","slug":"a","status":"ok"}]`) {
+		t.Errorf("--json の retried が出ない: %s", res)
+	}
+	noRes, err := Encode(JSONResult{Steps: []JSONStep{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(noRes), `"retried"`) {
+		t.Errorf("再実行が無いのに --json に retried が出た: %s", noRes)
+	}
+}

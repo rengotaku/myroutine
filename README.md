@@ -76,7 +76,9 @@ zsh 版との違い:
 - `myroutine done <id> [<id>...]` は要対応を片付けた印を付けます（下記「要対応の履歴」）。渡した id が 1 つでも未対応でなければ（存在しない・すでに閉じている）、何も記録せず終了コード 1 で終わります
 - `myroutine decide <id> keep|slower|stop` は、未対応が続いた要対応に「続ける／頻度を下げる／やめる」の答えを記録します（下記「要対応の履歴」、[ADR 0009](docs/adr/0009-ask-after-ignored-actions.md)）。未対応の日数が、間隔の無いステップで 5 日、`step_cadence` のあるステップで 7 日を超えると、要対応の本文の下にこのコマンドが付きます。keep は今までどおり表示し、答えた日から同じ日数が過ぎたらもう一度聞きます。slower は答えた日と同じ曜日にだけ表示します（毎日動くステップだけ。曜日や間隔の決まったステップは聞き直さないだけです）。stop は表示しません。slower・stop で外した件は情報欄に件数と id を出します。id が未対応でなければ何も記録せず終了コード 1 で終わります
 - `myroutine view [--no-open]` は要対応の履歴（`actions.jsonl`）を `$MYROUTINE_LOG_DIR/view.html` の 1 枚の HTML にして、既定ではブラウザで開きます（darwin は `open`、linux は `xdg-open`。開けなければパスを出して終了コード 1）。`--no-open` ならパスを出すだけです。未対応は初出が古い順、対応済み・解消済みは直近 30 日分だけを折りたたみの中に出します。各コマンドにコピーボタンが付きます。外部の CSS / JS は読みません
-- 宣言の検証が増えました。未知の `step_*` 変数、bool（`step_critical` / `step_parallel` / `step_interactive` / `step_abort_on_fail` / `step_destructive` / `step_recheck`）に `true` / `false` 以外、`step_timeout` に 0 以上の整数以外を書くとエラーになります
+- 宣言の検証が増えました。未知の `step_*` 変数、bool（`step_critical` / `step_parallel` / `step_interactive` / `step_abort_on_fail` / `step_destructive` / `step_recheck` / `step_retry`）に `true` / `false` 以外、`step_timeout` に 0 以上の整数以外を書くとエラーになります
+- 全体実行では、失敗・タイムアウトしたステップを全ステップの実行後に実行順で 1 回だけ再実行します（`step_retry=false`・`step_destructive`・`step_interactive` のステップ、dry-run・指定実行・中断した実行は除く）。再実行では前提・実行間隔・確認のふるいを通さず、1 回目の報告（要対応・todo・情報・一言・critical など）を捨てて 2 回目の結果だけを残します。再実行のイベントには `attempt: 2`、まとめには `retried` が付きます（[ADR 0011](docs/adr/0011-retry-failed-step-once.md)）
+- `add_action --human` を付けた要対応は「人の判断が要るもの」の見出しで「要対応」より前に出て、要対応・未実施の決まった作業の件数には数えません。`--json` / `--jsonl` の要対応には `human: true` が付きます（[ADR 0012](docs/adr/0012-human-action-flag.md)）
 - 逐次ステップは、runner が端末の前景にいるときだけ端末を受け取ります（ステップ内の `confirm` が読めるように）。終わり方にかかわらず端末は runner に戻ります
 - ロックは zsh 版と同じ `lock.d` を使うので、新旧を同時に起動すると後から起動した方が中止されます
 
@@ -161,6 +163,7 @@ step_verify() { [[ -z $(brew outdated --quiet) ]] }
 | `step_destructive` | `false` | dry-run では実行せず、`--yes` が無ければ確認を強制する |
 | `step_parallel` | `false` | 実行順で連続する parallel ステップを 1 グループとして同時に実行する。`step_destructive` / `step_abort_on_fail` とは併用できない |
 | `step_recheck` | `false` | このステップの要対応が未対応の間は、`step_cadence` に関係なく毎回実行する。対応の証拠（ログや記録ファイル）をステップ自身が確かめ、証拠があれば要対応を出さないことで解消にする。間隔外に実行した日は前回成功日を書かない。間隔外に実行されても副作用の無いステップだけに宣言する（Go 版のみ。[ADR 0010](docs/adr/0010-duty-and-recheck.md)） |
+| `step_retry` | `true` | 全体実行で失敗・タイムアウトしたとき、全ステップの後に 1 回だけ再実行する。`false` なら再実行しない。破壊的・対話的なステップは宣言に関係なく再実行しない（Go 版のみ。[ADR 0011](docs/adr/0011-retry-failed-step-once.md)） |
 | `step_interactive` | `false` | 実行中の出力を人が見る必要があるステップに宣言する。`--jsonl` 実行中でも生出力を stderr へそのまま流す（ログへの記録は宣言の有無にかかわらず従来どおり）。`step_parallel` とは併用できない |
 | `step_requires` | `()` | 無いコマンドがあれば失敗ではなく skip |
 | `step_requires_path` | `()` | 無いパスがあれば失敗ではなく skip |
@@ -184,6 +187,7 @@ step_verify() { [[ -z $(brew outdated --quiet) ]] }
 | `ok` / `warn` / `err` / `info` | 出力ヘルパー（本文。ログに残り、失敗時は末尾が画面に出る） |
 | `add_action <id> "<やること>" --cmd "<コマンド>"` | 要対応サマリに載る（劣化検知の対象）。`--cmd` は必須で、複数回指定できる（下の「要対応のコマンド」） |
 | `add_action <id> "<やること>" --cmd "<コマンド>" --duty` | 決まった作業（棚卸しなど）が未実施であることを示す。サマリでは劣化とは別の「未実施の決まった作業」の見出しに出る。履歴・連続日数・見送り判定は要対応と同じ（Go 版のみ。[ADR 0010](docs/adr/0010-duty-and-recheck.md)） |
+| `add_action <id> "<やること>" --cmd "<コマンド>" --human` | 人の判断が要ることを示す。サマリでは「要対応」より前の「人の判断が要るもの」の見出しに出て、要対応・未実施の決まった作業の件数には数えない。履歴・連続日数・見送り判定は要対応と同じ。`--duty` とは併用できない（Go 版のみ。[ADR 0012](docs/adr/0012-human-action-flag.md)） |
 | `add_todo <id> "<きょう回すもの>"` | ルーティンセクションに載る（劣化検知の対象外） |
 | `add_info <id> "<事後報告>"` | 情報セクションに載る |
 | `capture [-d 既定値] VAR cmd...` | コマンド失敗を検知できる形で出力を受け取る |

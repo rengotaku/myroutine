@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rengotaku/myroutine/internal/eventlog"
 	"github.com/rengotaku/myroutine/internal/format"
 	"github.com/rengotaku/myroutine/lib"
 )
@@ -68,7 +69,10 @@ type Runner struct {
 
 	evaluated []string
 	streak    map[string]int
-	duty      map[string]bool // add_action --duty で出た要対応の id
+	duty      map[string]bool        // add_action --duty で出た要対応の id
+	human     map[string]bool        // add_action --human で出た要対応の id
+	retried   []eventlog.RetriedItem // 再実行したステップと最終の状態
+	gateErrs  map[int]bool           // gate の前提確認でエラーになったステップ
 	// openSlugs は実行前の時点で未対応の要対応を持つステップ（step_recheck の判定用）
 	openSlugs map[string]bool
 	// rechecked は step_recheck で間隔外に実行したステップ。前回成功日を書かない
@@ -117,6 +121,8 @@ func Main(args []string) int {
 		tails:     map[int][]string{},
 		streak:    map[string]int{},
 		duty:      map[string]bool{},
+		human:     map[string]bool{},
+		gateErrs:  map[int]bool{},
 		rechecked: map[string]bool{},
 		newIDs:    map[string]bool{},
 		posOf:     map[int]int{},

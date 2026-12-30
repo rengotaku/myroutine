@@ -26,6 +26,8 @@ type Step struct {
 	Interactive bool
 	// Recheck は step_recheck。未対応の要対応がある間、間隔に関係なく毎回実行する（ADR 0010）
 	Recheck bool
+	// Retry は step_retry。失敗・タイムアウトしたステップを全体実行の最後に 1 回だけ再実行する。既定は true
+	Retry bool
 
 	Cadence string
 	Weekday int // 0 = 指定なし、1..7 = 月..日
@@ -51,11 +53,11 @@ type metaVar struct {
 // （step_critcal=true と綴りを間違えたとき、黙って critical でなくなるのを防ぐ）。
 var knownVars = []string{
 	"step_name", "step_critical", "step_abort_on_fail", "step_destructive",
-	"step_parallel", "step_interactive", "step_recheck", "step_requires", "step_requires_path",
+	"step_parallel", "step_interactive", "step_recheck", "step_retry", "step_requires", "step_requires_path",
 	"step_timeout", "step_cadence", "step_cadence_weekday", "step_disabled",
 }
 
-var boolVars = []string{"step_critical", "step_parallel", "step_interactive", "step_abort_on_fail", "step_destructive", "step_recheck"}
+var boolVars = []string{"step_critical", "step_parallel", "step_interactive", "step_abort_on_fail", "step_destructive", "step_recheck", "step_retry"}
 
 var weekdayNames = map[string]int{"mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6, "sun": 7}
 var weekdayByNum = []string{"", "mon", "tue", "wed", "thu", "fri", "sat", "sun"}
@@ -204,7 +206,7 @@ func validateMeta(n int, slug, file string, vars map[string]metaVar, d *diag) (*
 		return v.scalarOf(), true
 	}
 
-	s := &Step{N: n, Slug: slug, File: file}
+	s := &Step{N: n, Slug: slug, File: file, Retry: true}
 	s.Name, _ = get("step_name")
 	if s.Name == "" {
 		return fail("ERROR: step_name が定義されていません: " + file)
@@ -212,7 +214,7 @@ func validateMeta(n int, slug, file string, vars map[string]metaVar, d *diag) (*
 
 	bools := map[string]*bool{
 		"step_critical": &s.Critical, "step_parallel": &s.Parallel, "step_interactive": &s.Interactive, "step_recheck": &s.Recheck,
-		"step_abort_on_fail": &s.Abort, "step_destructive": &s.Destructive,
+		"step_retry": &s.Retry, "step_abort_on_fail": &s.Abort, "step_destructive": &s.Destructive,
 	}
 	for _, name := range boolVars {
 		v, ok := get(name)
@@ -223,6 +225,7 @@ func validateMeta(n int, slug, file string, vars map[string]metaVar, d *diag) (*
 		case "true":
 			*bools[name] = true
 		case "false":
+			*bools[name] = false
 		default:
 			return fail(fmt.Sprintf("ERROR: %s に使えるのは true / false だけです: %q: %s", name, v, file))
 		}

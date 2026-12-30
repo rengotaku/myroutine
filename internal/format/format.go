@@ -19,7 +19,7 @@ const (
 	iconSkip = "⊘"
 	iconRun  = "▶"
 
-	nameCol = 32 // ステップ名 + summary を揃える表示幅
+	nameCol = 32   // ステップ名 + summary を揃える表示幅
 	colSep  = "  " // 名前列と次の語（一言・所要時間・開始時刻）の区切り
 
 	// iconRuneLen は iconOK / iconFail / iconSkip がいずれも 1 rune であることに
@@ -51,7 +51,12 @@ type State struct {
 	log         string
 	pendingSkip []eventlog.StepEvent
 	counts      stepCounts
-	failed      []string // 失敗・timeout したステップ名（実行順）
+	failed      []failedStep                  // 失敗・timeout したステップ（実行順）
+	last        map[string]eventlog.StepEvent // ステップごとの最後に数えたイベント
+}
+
+type failedStep struct {
+	key, name string
 }
 
 // stepCounts は末尾の件数行に出す、状態ごとのステップ数。
@@ -78,7 +83,7 @@ func (s *State) Start(st eventlog.StartEvent) render.Block {
 		pos = st.N
 	}
 	// 結果行と同じ名前列を使い、「開始」を結果行の一言と同じカラムから始める
-	head, col := nameColumn(iconRun, pos, s.total, st.Name)
+	head, col := nameColumnSuffix(iconRun, pos, s.total, st.Name, retrySuffix(st.Attempt))
 	parts := []string{col}
 	if t := hhmm(st.At); t != "" {
 		parts = append(parts, "開始 "+t)
@@ -93,11 +98,21 @@ func (s *State) Start(st eventlog.StartEvent) render.Block {
 // Pad は列幅より長い名前をそのまま返すので、詰める分が 0 になり名前と
 // 次の語がくっつく。名前側を切り詰めて、区切りの空白を必ず残す。
 func nameColumn(icon string, pos, total int, name string) (head, col string) {
-	if textwidth.Width(name) > nameCol-1 {
-		name = textwidth.Truncate(name, nameCol-1)
+	return nameColumnSuffix(icon, pos, total, name, "")
+}
+
+// nameColumnSuffix は名前の後ろに付く印（再実行など）を切り詰めずに残す。
+// 印があるぶんだけ名前の側を切り詰めてから、全体を名前列に揃える。
+func nameColumnSuffix(icon string, pos, total int, name, suffix string) (head, col string) {
+	maxName := nameCol - 1 - textwidth.Width(suffix)
+	if maxName < 1 {
+		maxName = 1
+	}
+	if textwidth.Width(name) > maxName {
+		name = textwidth.Truncate(name, maxName)
 	}
 	head = fmt.Sprintf("%s [%d/%d] ", icon, pos, total)
-	return head, head + textwidth.Pad(name, nameCol)
+	return head, head + textwidth.Pad(name+suffix, nameCol)
 }
 
 // hhmm は "HH:MM:SS" の先頭 "HH:MM" を返す。形式が違えば空を返す。
@@ -119,7 +134,15 @@ func isFailStatus(status string) bool {
 }
 
 func (s *State) Step(st eventlog.StepEvent) render.Block {
-	s.count(st)
+	key := stepEventKey(st)
+	if s.last == nil {
+		s.last = map[string]eventlog.StepEvent{}
+	}
+	if prev, ok := s.last[key]; ok {
+		s.uncount(prev, key)
+	}
+	s.last[key] = st
+	s.count(st, key)
 	switch st.Status {
 	case "skip":
 		// 実行間隔による skip は途中に出さず、末尾の「今日は対象外」にまとめる。
@@ -136,19 +159,66 @@ func (s *State) Step(st eventlog.StepEvent) render.Block {
 	return render.Block{Lines: s.stepLines(st)}
 }
 
+func stepEventKey(st eventlog.StepEvent) string {
+	if st.N != 0 {
+		return fmt.Sprintf("n:%d", st.N)
+	}
+	if st.Slug != "" {
+		return "slug:" + st.Slug
+	}
+	return "name:" + st.Name
+}
+
+// retrySuffix は再実行の行だけ名前の後ろに付ける印。名前が長くても切り詰めない。
+func retrySuffix(attempt int) string {
+	if attempt >= 2 {
+		return "（再実行）"
+	}
+	return ""
+}
+
 // count は末尾の件数行と失敗の再掲のために、ステップの状態を数える。
 // disabled は「⊘ 無効」ブロックに件数が出るので数えない。
-func (s *State) count(st eventlog.StepEvent) {
+func (s *State) count(st eventlog.StepEvent, key string) {
 	switch {
 	case isFailStatus(st.Status):
 		s.counts.fail++
-		s.failed = append(s.failed, st.Name)
+		s.failed = append(s.failed, failedStep{key: key, name: st.Name})
 	case st.Status == "skip" && isCadenceSkip(st):
 		s.counts.cadence++
 	case st.Status == "skip":
 		s.counts.skip++
 	case st.Status == "ok":
 		s.counts.ok++
+	}
+}
+
+// uncount は同じステップの前のイベント（再実行の 1 回目）が数えた分を打ち消す。
+// 末尾の件数と失敗したステップ名は最終の結果だけで数える。
+func (s *State) uncount(st eventlog.StepEvent, key string) {
+	switch {
+	case isFailStatus(st.Status):
+		s.counts.fail--
+		var kept []failedStep
+		for _, f := range s.failed {
+			if f.key != key {
+				kept = append(kept, f)
+			}
+		}
+		s.failed = kept
+	case st.Status == "skip" && isCadenceSkip(st):
+		s.counts.cadence--
+		var kept []eventlog.StepEvent
+		for _, x := range s.pendingSkip {
+			if stepEventKey(x) != key {
+				kept = append(kept, x)
+			}
+		}
+		s.pendingSkip = kept
+	case st.Status == "skip":
+		s.counts.skip--
+	case st.Status == "ok":
+		s.counts.ok--
 	}
 }
 
@@ -175,7 +245,7 @@ func (s *State) stepLines(st eventlog.StepEvent) []render.Line {
 		pos = st.N
 	}
 
-	head, col := nameColumn(icon, pos, s.total, st.Name)
+	head, col := nameColumnSuffix(icon, pos, s.total, st.Name, retrySuffix(st.Attempt))
 	parts := []string{col}
 	if w := resultWord(st); w != "" {
 		parts = append(parts, w)
@@ -338,23 +408,36 @@ func (s *State) Summary(sum eventlog.SummaryEvent) []render.Block {
 		{Kind: render.KindRule},
 	}})
 
-	// 決まった作業（add_action --duty）は劣化と見出しを分ける（ADR 0010）
-	var degraded, duties []eventlog.ActionItem
+	// 人の判断が要るもの（add_action --human）は要対応より前に、別の見出しで出す。
+	// 決まった作業（add_action --duty）は劣化と見出しを分ける（ADR 0010）。
+	var human, degraded, duties []eventlog.ActionItem
 	for _, a := range sum.Actions {
-		if a.Duty {
+		switch {
+		case a.Human:
+			human = append(human, a)
+		case a.Duty:
 			duties = append(duties, a)
-		} else {
+		default:
 			degraded = append(degraded, a)
 		}
 	}
-	if len(degraded) > 0 || len(duties) == 0 {
-		blocks = append(blocks, actionBlock(degraded, "要対応"))
-	}
-	if len(duties) > 0 {
-		if len(degraded) > 0 {
+	addedAction := false
+	addAction := func(items []eventlog.ActionItem, label string) {
+		if addedAction {
 			blocks = append(blocks, render.Block{Lines: []render.Line{{Kind: render.KindBlank}}})
 		}
-		blocks = append(blocks, actionBlock(duties, "未実施の決まった作業"))
+		blocks = append(blocks, actionBlock(items, label))
+		addedAction = true
+	}
+	if len(human) > 0 {
+		addAction(human, "人の判断が要るもの")
+	}
+	// 人の判断が要るものだけがあるときは「要対応なし」と出さない
+	if len(degraded) > 0 || (len(duties) == 0 && len(human) == 0) {
+		addAction(degraded, "要対応")
+	}
+	if len(duties) > 0 {
+		addAction(duties, "未実施の決まった作業")
 	}
 
 	if todos := listBlock(iconSkip, "きょう回すもの", len(sum.Todos), toItems(sum.Todos)); len(todos.Lines) > 0 {
@@ -379,7 +462,7 @@ func (s *State) Summary(sum eventlog.SummaryEvent) []render.Block {
 		}})
 	}
 
-	blocks = append(blocks, s.tallyBlock())
+	blocks = append(blocks, s.tallyBlock(sum.Retried))
 
 	blocks = append(blocks, render.Block{Lines: []render.Line{
 		{Kind: render.KindRule},
@@ -527,11 +610,24 @@ func markerWidth(step int) int {
 
 // tallyBlock は末尾に、失敗したステップ名（critical かどうかを問わない）と
 // 状態ごとの件数を出す。途中の結果行を読み飛ばしても、最後に失敗が見えるようにする。
-func (s *State) tallyBlock() render.Block {
+func (s *State) tallyBlock(retried []eventlog.RetriedItem) render.Block {
 	c := s.counts
 	lines := []render.Line{{Kind: render.KindBlank}}
+	var okNames []string
+	for _, r := range retried {
+		if r.Status == "ok" {
+			okNames = append(okNames, r.Name)
+		}
+	}
+	if len(okNames) > 0 {
+		lines = append(lines, render.Line{Kind: render.KindText, Indent: 2, Text: fmt.Sprintf("再実行で成功 %d 件: %s", len(okNames), strings.Join(okNames, ", ")), Wrap: true, HangIndent: 2})
+	}
 	if len(s.failed) > 0 {
-		lines = append(lines, render.Line{Kind: render.KindText, Indent: 2, Text: fmt.Sprintf("%s 失敗 %d 件: %s", iconFail, len(s.failed), strings.Join(s.failed, ", ")), IconLen: iconRuneLen, IconStyle: styleForIcon(iconFail), Wrap: true, HangIndent: 2})
+		names := make([]string, len(s.failed))
+		for i, f := range s.failed {
+			names[i] = f.name
+		}
+		lines = append(lines, render.Line{Kind: render.KindText, Indent: 2, Text: fmt.Sprintf("%s 失敗 %d 件: %s", iconFail, len(s.failed), strings.Join(names, ", ")), IconLen: iconRuneLen, IconStyle: styleForIcon(iconFail), Wrap: true, HangIndent: 2})
 	}
 	lines = append(lines, render.Line{Kind: render.KindText, Indent: 2, Text: fmt.Sprintf("成功 %d 件 / 失敗 %d 件 / skip %d 件 / 対象外 %d 件", c.ok, c.fail, c.skip, c.cadence), Dim: true, Wrap: true, HangIndent: 2})
 	return render.Block{Lines: lines}
