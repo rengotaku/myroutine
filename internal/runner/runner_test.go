@@ -533,3 +533,21 @@ func TestStepRetryDeclaration(t *testing.T) {
 		t.Errorf("true/false 以外のエラーにならない: s=%v msg=%q", s, msg)
 	}
 }
+
+// ゲートの前提確認でエラーになったステップは、ふるいを通さずに再実行しない。
+func TestGateErrorMessageNotRetried(t *testing.T) {
+	r := &Runner{
+		steps:    []*Step{{N: 1, Slug: "badreq", Retry: true}},
+		results:  map[int]*result{1: {status: "fail", rc: 1}},
+		gateErrs: map[int]bool{1: true},
+	}
+	if r.retryFailed() {
+		t.Fatal("中断していないのに true")
+	}
+	if len(r.retried) != 0 {
+		t.Errorf("ゲートエラーのステップを再実行した: %+v", r.retried)
+	}
+	if r.results[1] == nil || r.results[1].status != "fail" {
+		t.Errorf("結果が変わった: %+v", r.results[1])
+	}
+}

@@ -83,7 +83,7 @@ func (s *State) Start(st eventlog.StartEvent) render.Block {
 		pos = st.N
 	}
 	// 結果行と同じ名前列を使い、「開始」を結果行の一言と同じカラムから始める
-	head, col := nameColumn(iconRun, pos, s.total, stepDisplayName(st.Name, st.Attempt))
+	head, col := nameColumnSuffix(iconRun, pos, s.total, st.Name, retrySuffix(st.Attempt))
 	parts := []string{col}
 	if t := hhmm(st.At); t != "" {
 		parts = append(parts, "開始 "+t)
@@ -98,11 +98,21 @@ func (s *State) Start(st eventlog.StartEvent) render.Block {
 // Pad は列幅より長い名前をそのまま返すので、詰める分が 0 になり名前と
 // 次の語がくっつく。名前側を切り詰めて、区切りの空白を必ず残す。
 func nameColumn(icon string, pos, total int, name string) (head, col string) {
-	if textwidth.Width(name) > nameCol-1 {
-		name = textwidth.Truncate(name, nameCol-1)
+	return nameColumnSuffix(icon, pos, total, name, "")
+}
+
+// nameColumnSuffix は名前の後ろに付く印（再実行など）を切り詰めずに残す。
+// 印があるぶんだけ名前の側を切り詰めてから、全体を名前列に揃える。
+func nameColumnSuffix(icon string, pos, total int, name, suffix string) (head, col string) {
+	maxName := nameCol - 1 - textwidth.Width(suffix)
+	if maxName < 1 {
+		maxName = 1
+	}
+	if textwidth.Width(name) > maxName {
+		name = textwidth.Truncate(name, maxName)
 	}
 	head = fmt.Sprintf("%s [%d/%d] ", icon, pos, total)
-	return head, head + textwidth.Pad(name, nameCol)
+	return head, head + textwidth.Pad(name+suffix, nameCol)
 }
 
 // hhmm は "HH:MM:SS" の先頭 "HH:MM" を返す。形式が違えば空を返す。
@@ -159,12 +169,12 @@ func stepEventKey(st eventlog.StepEvent) string {
 	return "name:" + st.Name
 }
 
-// stepDisplayName は再実行の行だけ名前の後ろに「（再実行）」を付ける。
-func stepDisplayName(name string, attempt int) string {
+// retrySuffix は再実行の行だけ名前の後ろに付ける印。名前が長くても切り詰めない。
+func retrySuffix(attempt int) string {
 	if attempt >= 2 {
-		return name + "（再実行）"
+		return "（再実行）"
 	}
-	return name
+	return ""
 }
 
 // count は末尾の件数行と失敗の再掲のために、ステップの状態を数える。
@@ -235,7 +245,7 @@ func (s *State) stepLines(st eventlog.StepEvent) []render.Line {
 		pos = st.N
 	}
 
-	head, col := nameColumn(icon, pos, s.total, stepDisplayName(st.Name, st.Attempt))
+	head, col := nameColumnSuffix(icon, pos, s.total, st.Name, retrySuffix(st.Attempt))
 	parts := []string{col}
 	if w := resultWord(st); w != "" {
 		parts = append(parts, w)

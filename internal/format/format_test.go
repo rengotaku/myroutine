@@ -525,3 +525,18 @@ func TestHumanActionsHaveOwnHeading(t *testing.T) {
 		t.Errorf("人の判断だけのときに要対応なしと出た:\n%s", only)
 	}
 }
+
+// 名前が長いステップでも、再実行の印（（再実行））は切り詰めずに残す。
+func TestRetrySuffixKeptForLongName(t *testing.T) {
+	st := NewState(false)
+	st.Run(eventlog.RunEvent{Total: 1, Log: "/tmp/x.txt"})
+	name := "とても長いステップ名がここに入って列幅を超えるケース"
+	start := renderBlock(st.Start(eventlog.StartEvent{N: 1, Pos: 1, Name: name, At: "08:00:00", Attempt: 2}), 120, false)
+	if !strings.Contains(start, "（再実行）") {
+		t.Errorf("長い名前で開始行の（再実行）が消えた: %s", start)
+	}
+	result := renderBlock(st.Step(eventlog.StepEvent{N: 1, Pos: 1, Name: name, Status: "ok", Summary: "二回目", Attempt: 2}), 120, false)
+	if !strings.Contains(result, "（再実行）") {
+		t.Errorf("長い名前で結果行の（再実行）が消えた: %s", result)
+	}
+}

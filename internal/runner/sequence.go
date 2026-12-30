@@ -115,7 +115,9 @@ func (r *Runner) retryFailed() bool {
 		if res == nil || (res.status != "fail" && res.status != "timeout") {
 			continue
 		}
-		if !s.Retry || s.Destructive || s.Interactive {
+		// ゲートの前提確認でエラーになったステップは 1 回目でゲートを通っていないので
+		// 再実行しない（ふるいを通さずに実行してしまうのを防ぐ）。
+		if !s.Retry || s.Destructive || s.Interactive || r.gateErrs[s.N] {
 			continue
 		}
 		candidates = append(candidates, s)
@@ -175,6 +177,7 @@ func (r *Runner) discardReports(s *Step) {
 	delete(r.tails, n)
 	delete(r.cadence, n)
 	delete(r.results, n)
+	delete(r.gateErrs, n)
 }
 
 func discardItemsByStep(items []item, n int) []item {
